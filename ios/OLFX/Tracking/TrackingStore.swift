@@ -40,6 +40,8 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
     /// The camera preview is only made while the Hand-Tracking tab is on screen (it costs CPU in a game).
     var previewEnabled = false
     private var lastVision = CACurrentMediaTime()
+    private var lastTrackingDiagnostic = 0.0
+    private var lastVisionDiagnostic = 0.0
     private let arQueue = DispatchQueue(label: "olfx.ar", qos: .userInteractive)
     /// "full": ARKit 6DoF + Apple Vision hands.  "gamepad": no camera at all (best speed); head = phone gyro (3DoF), controllers = gamepad / Joy-Cons.
     @AppStorage("trk.mode") var modeRaw = "full"
@@ -90,6 +92,7 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         guard users == 1 else { return }
         push()
         running = true
+        HuskLog.log("tracking", "start mode=\(modeRaw) hands=\(handsOn) engine=\(engineRaw) sixDoF=\(sixDoF) ARKit=\(supported)")
         if gamepadMode { startGyro() }
         else if supported {
             session.delegate = self; session.delegateQueue = arQueue
@@ -150,6 +153,10 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         XRBridge.publishHead(cam.transform, sixDoF: sixDoF)          // first, on the AR queue: the pose is what the game waits for
         frames += 1
         let now = CACurrentMediaTime()
+        if now - lastTrackingDiagnostic >= 2 {
+            lastTrackingDiagnostic = now
+            HuskLog.log("tracking", "AR frame state=\(cam.trackingState) handsOn=\(handsOn) engine=\(engineRaw) mode=\(modeRaw) size=\(CVPixelBufferGetWidth(frame.capturedImage))x\(CVPixelBufferGetHeight(frame.capturedImage))")
+        }
         if previewEnabled || now - fpsSince >= 1 {
             let tt = cam.transform, tsr = cam.trackingState
             let f: Double? = now - fpsSince >= 1 ? Double(frames) / (now - fpsSince) : nil
@@ -184,11 +191,22 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         let maxH = maxHands
         visionQueue.async { [weak self] in
             let req = VNDetectHumanHandPoseRequest(); req.maximumHandCount = maxH
-            try? VNImageRequestHandler(cvPixelBuffer: buf, orientation: .right).perform([req])
-            let found = XRBridge.publishAll(req.results ?? [], cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: captureTime)
+            do {
+                try VNImageRequestHandler(cvPixelBuffer: buf, orientation: .right).perform([req])
+            } catch {
+                HuskLog.log("tracking", "Vision hand-pose request failed: \\(error)")
+                DispatchQueue.main.async { self?.busy = false }
+                return
+            }
+            let observations = req.results ?? []
+            let found = XRBridge.publishAll(observations, cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: captureTime)
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
-            let seen = Set(found.map(\.idx))
+            let seen = Set(found.map(\\.idx))
             for i in [Int32(0), 1] where !seen.contains(i) { XRBridge.noteMissed(i) }
+            if let self, CACurrentMediaTime() - self.lastVisionDiagnostic >= 1 {
+                self.lastVisionDiagnostic = CACurrentMediaTime()
+                HuskLog.log("tracking", "Vision observations=\\(observations.count) solved=\\(found.count) slots=\\(found.map { Int($0.idx) }) handsOn=\\(self.handsOn) engine=\\(self.engineRaw)")
+            }
             DispatchQueue.main.async { self?.hands = viz; self?.busy = false }
         }
     }
