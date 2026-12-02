@@ -142,26 +142,45 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 	}
 	olfx_hand h; olfx_get_hand(s->hand, &h);
 	olfx_pad pad; olfx_get_pad(&pad);
-	if (pad.v[24 + s->hand] >= 0.5f || !h.active) {
-		// Prefer the controller gyro when available; its position is estimated relative to the head.
-		if (pad.v[24 + s->hand] < 0.5f) { if (valid) *valid = 0; return olfx_m_identity(); }
-		if (valid) *valid = 2; // Orientation tracked; position is an estimate, not 6DoF.
+	const int gyro_valid = pad.v[24 + s->hand] >= 0.5f;
+	if (gyro_valid) {
+		// Joy-Con is the orientation source. When Vision sees the hand, use its world-space
+		// palm position instead of the old head-relative fixed point. This gives the controller
+		// real translation while preserving the Joy-Con's lower-latency IMU rotation.
 		olfx_mat4 head = head_world();
-		float fx = -head.m[8], fz = -head.m[10], len = sqrtf(fx*fx + fz*fz);      // the head's heading (yaw only)
+		float fx = -head.m[8], fz = -head.m[10], len = sqrtf(fx*fx + fz*fz);
 		if (len < 1e-4f) { fx = 0; fz = -1; len = 1; }
 		fx /= len; fz /= len;
-		olfx_mat4 yaw = olfx_m_identity();                                        // maps -Z to the heading
+		olfx_mat4 yaw = olfx_m_identity();
 		yaw.m[0] = -fz; yaw.m[2] = fx; yaw.m[8] = -fx; yaw.m[10] = -fz;
-		XrPosef p = { { pad.v[16 + 4 * s->hand], pad.v[17 + 4 * s->hand], pad.v[18 + 4 * s->hand], pad.v[19 + 4 * s->hand] }, { 0, 0, 0 } };
-		olfx_mat4 rot = olfx_m_mul(yaw, olfx_pose_to_m(&p));
-		float side = s->hand == 0 ? -0.22f : 0.22f;
-		rot.m[12] = head.m[12] + yaw.m[0] * side + yaw.m[8] * -0.35f;             // 22 cm to the side, 35 cm ahead
-		rot.m[13] = head.m[13] - 0.35f;                                          // and 35 cm below the eyes
-		rot.m[14] = head.m[14] + yaw.m[2] * side + yaw.m[10] * -0.35f;
+		XrPosef q = { { pad.v[16 + 4 * s->hand], pad.v[17 + 4 * s->hand], pad.v[18 + 4 * s->hand], pad.v[19 + 4 * s->hand] }, { 0, 0, 0 } };
+		olfx_mat4 rot = olfx_m_mul(yaw, olfx_pose_to_m(&q));
+		if (h.active) {
+			if (valid) *valid = 1; // Position from Vision hand tracking; orientation from Joy-Con IMU.
+			rot.m[12] = h.j[0][0]; rot.m[13] = h.j[0][1]; rot.m[14] = h.j[0][2];
+		} else {
+			if (valid) *valid = 2; // IMU orientation only; position below is an estimate.
+			float side = s->hand == 0 ? -0.22f : 0.22f;
+			rot.m[12] = head.m[12] + yaw.m[0] * side + yaw.m[8] * -0.35f;
+			rot.m[13] = head.m[13] - 0.35f;
+			rot.m[14] = head.m[14] + yaw.m[2] * side + yaw.m[10] * -0.35f;
+		}
+		// OpenXR grip pose is the palm/grip origin. Aim pose is slightly forward along
+		// the controller's local -Z axis; the application's poseInActionSpace is applied after it.
+		if (s->is_aim) {
+			XrPosef aim = { { 0, 0, 0, 1 }, { 0, 0, -0.06f } };
+			rot = olfx_m_mul(rot, olfx_pose_to_m(&aim));
+		}
 		return olfx_m_mul(rot, olfx_pose_to_m(&s->offset));
 	}
+	if (!h.active) { if (valid) *valid = 0; return olfx_m_identity(); }
 	XrPosef p = { { h.j[0][3], h.j[0][4], h.j[0][5], h.j[0][6] }, { h.j[0][0], h.j[0][1], h.j[0][2] } };   // palm
-	return olfx_m_mul(olfx_pose_to_m(&p), olfx_pose_to_m(&s->offset));
+	olfx_mat4 hand_pose = olfx_pose_to_m(&p);
+	if (s->is_aim) {
+		XrPosef aim = { { 0, 0, 0, 1 }, { 0, 0, -0.06f } };
+		hand_pose = olfx_m_mul(hand_pose, olfx_pose_to_m(&aim));
+	}
+	return olfx_m_mul(hand_pose, olfx_pose_to_m(&s->offset));
 }
 
 // ---------- paths ----------
