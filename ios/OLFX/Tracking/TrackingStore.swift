@@ -185,7 +185,7 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         visionQueue.async { [weak self] in
             let req = VNDetectHumanHandPoseRequest(); req.maximumHandCount = maxH
             try? VNImageRequestHandler(cvPixelBuffer: buf, orientation: .right).perform([req])
-            let found = XRBridge.publishAll(req.results ?? [], cameraToWorld: camT, K: K, size: imgSize, depthMap: depth)
+            let found = XRBridge.publishAll(req.results ?? [], cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: frame.timestamp)
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
             let seen = Set(found.map(\.idx))
             for i in [Int32(0), 1] where !seen.contains(i) { XRBridge.noteMissed(i) }
