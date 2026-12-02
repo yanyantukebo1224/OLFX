@@ -179,13 +179,13 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         }
         guard handsOn, engine == .appleVision, !busy, now - lastVision >= 1.0 / max(5, min(handHz, 30)) else { return }
         lastVision = now; busy = true
-        let camT = cam.transform, K = cam.intrinsics, depth = frame.sceneDepth?.depthMap
+        let camT = cam.transform, K = cam.intrinsics, depth = frame.sceneDepth?.depthMap, captureTime = frame.timestamp
         let imgSize = CGSize(width: CVPixelBufferGetWidth(buf), height: CVPixelBufferGetHeight(buf))
         let maxH = maxHands
         visionQueue.async { [weak self] in
             let req = VNDetectHumanHandPoseRequest(); req.maximumHandCount = maxH
             try? VNImageRequestHandler(cvPixelBuffer: buf, orientation: .right).perform([req])
-            let found = XRBridge.publishAll(req.results ?? [], cameraToWorld: camT, K: K, size: imgSize, depthMap: depth)
+            let found = XRBridge.publishAll(req.results ?? [], cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: captureTime)
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
             let seen = Set(found.map(\.idx))
             for i in [Int32(0), 1] where !seen.contains(i) { XRBridge.noteMissed(i) }

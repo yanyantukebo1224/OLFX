@@ -212,7 +212,6 @@ enum XRBridge {
     // Keep the projected direction of each bone across short occlusions.
     private nonisolated(unsafe) static var rayDirs: [Int32: [SIMD3<Float>]] = [:]
     private nonisolated(unsafe) static var rayTimes: [Int32: Double] = [:]
-    private static let leadSeconds: Float = 0.015                                    // how far ahead of the camera frame the hand is drawn
 
     private struct Solved {
         var P: [SIMD3<Float>]; var R: [Float]
@@ -368,7 +367,7 @@ enum XRBridge {
     /// Slots follow position, not Vision's handedness (which flips from frame to frame): two hands -> the one on the left of the picture is
     /// the left hand; one hand -> the slot whose hand was last near that spot, and Vision's guess only when nothing else decides.
     @discardableResult
-    static func publishAll(_ list: [VNHumanHandPoseObservation], cameraToWorld: simd_float4x4, K: simd_float3x3, size: CGSize, depthMap: CVPixelBuffer?) -> [(idx: Int32, m: HandMetrics, points: [VNHumanHandPoseObservation.JointName: CGPoint])] {
+    static func publishAll(_ list: [VNHumanHandPoseObservation], cameraToWorld: simd_float4x4, K: simd_float3x3, size: CGSize, depthMap: CVPixelBuffer?, captureTime: TimeInterval) -> [(idx: Int32, m: HandMetrics, points: [VNHumanHandPoseObservation.JointName: CGPoint])] {
         let t = tuning
         let now = CACurrentMediaTime()
         let solved = list.compactMap { solve($0, cameraToWorld: cameraToWorld, K: K, size: size, depthMap: depthMap) }
@@ -402,7 +401,10 @@ enum XRBridge {
         for (n, s) in solved.enumerated() where slots[n] >= 0 {
             let idx = slots[n]
             var P = s.P
-            let dt = Float(max(0.01, now - (lastTime[idx] ?? now - 0.05)))
+            // Use the camera frame's capture timestamp for velocity, not Vision's completion time.
+            // This prevents processing latency from being mistaken for physical hand motion.
+            let sampleTime = captureTime.isFinite ? captureTime : now
+            let dt = Float(max(0.01, sampleTime - (lastTime[idx] ?? sampleTime - 0.05)))
             // adaptive smoothing: calm when still (no jitter), practically raw when moving fast (no lag)
             let base = 1 - min(max(t.smoothing, 0), 0.92)
             var V = vel[idx] ?? [SIMD3<Float>](repeating: .zero, count: P.count)
@@ -425,8 +427,11 @@ enum XRBridge {
                 }
             } else { V = [SIMD3<Float>](repeating: .zero, count: P.count) }
             prev[idx] = P; vel[idx] = V; radii[idx] = s.R
-            lastWrist[idx] = P[1]; lastSeen[idx] = now; lastTime[idx] = now
-            publishHand(idx, P, V, radii: s.R, lead: leadSeconds)
+            lastWrist[idx] = P[1]; lastSeen[idx] = now; lastTime[idx] = sampleTime
+            // Predict from capture time to the current render window. Vision is asynchronous;
+            // a fixed 15 ms lead leaves the hand visibly behind whenever inference takes longer.
+            let lead = Float(max(0, min(0.080, now - sampleTime + 0.012)))
+            publishHand(idx, P, V, radii: s.R, lead: lead)
             func d(_ i: Int, _ j: Int) -> Float { simd_length(P[i] - P[j]) }
             let pinch = max(0, min(1, 1 - (d(5, 10) - 0.014) / (0.02 + 0.05 * (1 - t.pinchSensitivity))))
             let fist = max(0, min(1, (0.095 - (d(15, 0) + d(20, 0) + d(25, 0)) / 3) / 0.04))
