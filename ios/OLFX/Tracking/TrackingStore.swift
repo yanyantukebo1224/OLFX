@@ -194,18 +194,18 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
             do {
                 try VNImageRequestHandler(cvPixelBuffer: buf, orientation: .right).perform([req])
             } catch {
-                HuskLog.log("tracking", "Vision hand-pose request failed: \\(error)")
+                HuskLog.log("tracking", "Vision hand-pose request failed: \(error)")
                 DispatchQueue.main.async { self?.busy = false }
                 return
             }
             let observations = req.results ?? []
             let found = XRBridge.publishAll(observations, cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: captureTime)
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
-            let seen = Set(found.map(\\.idx))
+            let seen = Set(found.map(\.idx))
             for i in [Int32(0), 1] where !seen.contains(i) { XRBridge.noteMissed(i) }
             if let self, CACurrentMediaTime() - self.lastVisionDiagnostic >= 1 {
                 self.lastVisionDiagnostic = CACurrentMediaTime()
-                HuskLog.log("tracking", "Vision observations=\\(observations.count) solved=\\(found.count) slots=\\(found.map { Int($0.idx) }) handsOn=\\(self.handsOn) engine=\\(self.engineRaw)")
+                HuskLog.log("tracking", "Vision observations=\(observations.count) solved=\(found.count) slots=\(found.map { Int($0.idx) }) handsOn=\(self.handsOn) engine=\(self.engineRaw)")
             }
             DispatchQueue.main.async { self?.hands = viz; self?.busy = false }
         }
