@@ -1,5 +1,7 @@
 name: iOS app
 on:
+  push:
+    branches: [feat/joycon-tracking-v2]
   workflow_dispatch:
 jobs:
   build:
