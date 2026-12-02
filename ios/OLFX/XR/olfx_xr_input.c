@@ -42,18 +42,27 @@ OLFX_FN(xrAttachSessionActionSets)(XrSession s, const XrSessionActionSetsAttachI
 OLFX_FN(xrGetCurrentInteractionProfile)(XrSession s, XrPath top, XrInteractionProfileState *st)
 { (void)s; (void)top; return olfx_string_to_path("/interaction_profiles/oculus/touch_controller", &st->interactionProfile); }
 OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si) { (void)s; (void)si; olfx_trace("xrSyncActions"); return XR_SUCCESS; }
+static int eval_path(const char *p, float *x, float *y);
+
 OLFX_FN(xrEnumerateBoundSourcesForAction)(XrSession s, const XrBoundSourcesForActionEnumerateInfo *ei, uint32_t cap, uint32_t *count, XrPath *p)
 {
 	(void)s;
 	if (!ei || !count || (cap && !p)) return XR_ERROR_VALIDATION_FAILURE;
 	action_t *a = (action_t *)ei->action;
 	if (!a) return XR_ERROR_HANDLE_INVALID;
-	uint32_t n = (uint32_t)a->nbind;
+	uint32_t n = 0;
+	for (int k = 0; k < a->nbind; k++) {
+		float x, y;
+		if (eval_path(a->binds[k], &x, &y)) n++;
+	}
 	*count = n;
 	if (cap == 0) return XR_SUCCESS;
 	if (cap < n) return XR_ERROR_SIZE_INSUFFICIENT;
-	for (uint32_t k = 0; k < n; k++) {
-		XrResult r = olfx_string_to_path(a->binds[k], &p[k]);
+	uint32_t out = 0;
+	for (int k = 0; k < a->nbind; k++) {
+		float x, y;
+		if (!eval_path(a->binds[k], &x, &y)) continue;
+		XrResult r = olfx_string_to_path(a->binds[k], &p[out++]);
 		if (r != XR_SUCCESS) return r;
 	}
 	return XR_SUCCESS;
