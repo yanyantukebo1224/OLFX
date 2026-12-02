@@ -43,7 +43,21 @@ OLFX_FN(xrGetCurrentInteractionProfile)(XrSession s, XrPath top, XrInteractionPr
 { (void)s; (void)top; return olfx_string_to_path("/interaction_profiles/oculus/touch_controller", &st->interactionProfile); }
 OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si) { (void)s; (void)si; olfx_trace("xrSyncActions"); return XR_SUCCESS; }
 OLFX_FN(xrEnumerateBoundSourcesForAction)(XrSession s, const XrBoundSourcesForActionEnumerateInfo *ei, uint32_t cap, uint32_t *count, XrPath *p)
-{ (void)s; (void)ei; (void)cap; (void)p; *count = 0; return XR_SUCCESS; }
+{
+	(void)s;
+	if (!ei || !count || (cap && !p)) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)ei->action;
+	if (!a) return XR_ERROR_HANDLE_INVALID;
+	uint32_t n = (uint32_t)a->nbind;
+	*count = n;
+	if (cap == 0) return XR_SUCCESS;
+	if (cap < n) return XR_ERROR_SIZE_INSUFFICIENT;
+	for (uint32_t k = 0; k < n; k++) {
+		XrResult r = olfx_string_to_path(a->binds[k], &p[k]);
+		if (r != XR_SUCCESS) return r;
+	}
+	return XR_SUCCESS;
+}
 OLFX_FN(xrApplyHapticFeedback)(XrSession s, const XrHapticActionInfo *i, const XrHapticBaseHeader *h) { (void)s; (void)i; (void)h; return XR_SUCCESS; }
 OLFX_FN(xrStopHapticFeedback)(XrSession s, const XrHapticActionInfo *i) { (void)s; (void)i; return XR_SUCCESS; }
 
@@ -74,19 +88,24 @@ static int eval_path(const char *p, float *x, float *y)
 	olfx_pad pad; olfx_get_pad(&pad); olfx_hand h; olfx_get_hand(side, &h);
 	float trig = fmaxf(pad.v[4 + side], hand_pinch(&h)), grip = fmaxf(pad.v[6 + side], hand_fist(&h));
 	*x = 0; *y = 0;
-	if (!strncmp(rest, "trigger", 7)) { *x = trig; if (strstr(rest, "click")) *x = trig > 0.8f; else if (strstr(rest, "touch")) *x = trig > 0.1f; return 1; }
-	if (!strncmp(rest, "squeeze", 7)) { *x = grip; if (strstr(rest, "click")) *x = grip > 0.8f; return 1; }
-	if (!strncmp(rest, "thumbstick", 10)) {
-		float sx = pad.v[side * 2], sy = pad.v[side * 2 + 1];
-		if (strstr(rest, "click")) *x = pad.v[13 + side]; else if (strstr(rest, "touch")) *x = (fabsf(sx) + fabsf(sy)) > 0.05f;
-		else if (!strcmp(rest, "thumbstick/x")) *x = sx; else if (!strcmp(rest, "thumbstick/y")) *x = sy; else { *x = sx; *y = sy; }
-		return 1;
-	}
-	static const struct { const char *n; int side; int idx; } btn[] = { { "x/", 0, 10 }, { "y/", 0, 11 }, { "a/", 1, 8 }, { "b/", 1, 9 }, { "menu/", 0, 12 }, { "system/", 1, 12 } };
+	if (!strcmp(rest, "trigger/value")) { *x = trig; return 1; }
+	if (!strcmp(rest, "trigger/click")) { *x = trig > 0.8f; return 1; }
+	if (!strcmp(rest, "trigger/touch")) { *x = trig > 0.1f; return 1; }
+	if (!strcmp(rest, "squeeze/value")) { *x = grip; return 1; }
+	if (!strcmp(rest, "squeeze/click")) { *x = grip > 0.8f; return 1; }
+	if (!strcmp(rest, "thumbstick/x")) { *x = pad.v[side * 2]; return 1; }
+	if (!strcmp(rest, "thumbstick/y")) { *x = pad.v[side * 2 + 1]; return 1; }
+	if (!strcmp(rest, "thumbstick")) { *x = pad.v[side * 2]; *y = pad.v[side * 2 + 1]; return 1; }
+	if (!strcmp(rest, "thumbstick/click")) { *x = pad.v[13 + side]; return 1; }
+	if (!strcmp(rest, "thumbstick/touch")) { *x = (fabsf(pad.v[side * 2]) + fabsf(pad.v[side * 2 + 1])) > 0.05f; return 1; }
+	static const struct { const char *n; int side; int idx; } btn[] = {
+		{ "x/click", 0, 10 }, { "y/click", 0, 11 }, { "a/click", 1, 8 }, { "b/click", 1, 9 },
+		{ "menu/click", 0, 12 }, { "system/click", 1, 12 }
+	};
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
-		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
-	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return 1;
-	return 1;        // thumbrest, etc: recognised, always zero
+		if (!strcmp(rest, btn[k].n)) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
+	if (!strcmp(rest, "grip/pose") || !strcmp(rest, "aim/pose")) return 1;
+	if (!strcmp(rest, "thumbrest/touch")) return 1; // supported Touch-controller affordance, currently no sensor
 }
 
 // Combines all bindings of an action, restricted to one hand when subaction is given.
