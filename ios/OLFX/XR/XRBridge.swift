@@ -285,13 +285,23 @@ enum XRBridge {
         let side: Int32 = obs.chirality == .left ? 0 : 1
         let now = CACurrentMediaTime()
         let previous = now - (rayTimes[side] ?? 0) < 0.4 ? rayDirs[side] : nil
+        // OpenXR XR_EXT_hand_tracking requires exactly 26 joints in its canonical order.
+        // Do not append whole finger chains (they include the wrist) into a flat array:
+        // that shifted every joint after the thumb and made the game read wrong landmarks.
         var directions = [SIMD3<Float>](repeating: .zero, count: 20)
-        var cam = [SIMD3<Float>](); var R = [Float]()
-        cam.append(.zero); R.append(0.02)
-        cam.append(wristCam); R.append(0.02)
+        var cam = [SIMD3<Float>](repeating: .zero, count: 26)
+        var R = [Float](repeating: 0.008, count: 26)
+        cam[0] = .zero                         // palm
+        cam[1] = wristCam                      // wrist
+        R[0] = 0.020; R[1] = 0.020
+
+        let thumbRadii: [Float] = [0.012, 0.011, 0.010, 0.009]
+        let fingerRadii: [Float] = [0.009, 0.008, 0.007, 0.006]
         for (fi, f) in fingers.enumerated() {
-            var parent = wristCam; var prevDir = simd_normalize(wristCam)
+            var parent = wristCam
+            var prevDir = simd_normalize(wristCam)
             var chain = [SIMD3<Float>]()
+            chain.reserveCapacity(4)
             for k in 0..<4 {
                 let L = boneLen[fi][k] * scale
                 var p: SIMD3<Float>
@@ -307,10 +317,27 @@ enum XRBridge {
                 let length = simd_length(delta)
                 if length.isFinite, length > 1e-5 { prevDir = delta / length }
                 directions[fi * 4 + k] = prevDir
-                parent = p; chain.append(p)
+                parent = p
+                chain.append(p)
             }
-            if fi == 0 { cam += chain; R += [0.012, 0.011, 0.010, 0.009] }
-            else { cam.append(wristCam + (chain[0] - wristCam) * 0.6); R.append(0.010); cam += chain; R += [0.009, 0.008, 0.007, 0.006] }
+
+            if fi == 0 {
+                // OpenXR thumb: metacarpal, proximal, distal, tip -> indices 2...5.
+                for k in 0..<4 {
+                    cam[2 + k] = chain[k]
+                    R[2 + k] = thumbRadii[k]
+                }
+            } else {
+                // OpenXR other fingers: metacarpal, proximal (MCP), intermediate (PIP),
+                // distal (DIP), tip. Vision supplies MCP/PIP/DIP/tip; estimate metacarpal.
+                let base = 6 + (fi - 1) * 5
+                cam[base] = wristCam + (chain[0] - wristCam) * 0.60
+                R[base] = 0.010
+                for k in 0..<4 {
+                    cam[base + 1 + k] = chain[k]
+                    R[base + 1 + k] = fingerRadii[k]
+                }
+            }
         }
         rayDirs[side] = directions
         rayTimes[side] = now
