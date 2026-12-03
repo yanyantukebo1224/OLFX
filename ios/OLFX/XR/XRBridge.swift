@@ -173,7 +173,9 @@ enum XRBridge {
     }
 
     static func clearHand(_ idx: Int32) {
-        prev[idx] = nil; vel[idx] = nil
+        prev[idx] = nil; vel[idx] = nil; radii[idx] = nil
+        lastWrist[idx] = nil; lastSeen[idx] = nil; lastTime[idx] = nil
+        rayDirs[idx] = nil; rayTimes[idx] = nil
         var z = [Float](repeating: 0, count: 26 * 9)
         z.withUnsafeMutableBufferPointer { olfx_xr_publish_hand(idx, 0, $0.baseAddress!) }
     }
