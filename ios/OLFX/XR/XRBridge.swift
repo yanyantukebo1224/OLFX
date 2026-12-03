@@ -174,7 +174,7 @@ enum XRBridge {
 
     static func clearHand(_ idx: Int32) {
         prev[idx] = nil; vel[idx] = nil
-        var z = [Float](repeating: 0, count: 26 * 8)
+        var z = [Float](repeating: 0, count: 26 * 9)
         z.withUnsafeMutableBufferPointer { olfx_xr_publish_hand(idx, 0, $0.baseAddress!) }
     }
 
@@ -222,7 +222,7 @@ enum XRBridge {
     private nonisolated(unsafe) static var rayTimes: [Int32: Double] = [:]
 
     private struct Solved {
-        var P: [SIMD3<Float>]; var R: [Float]
+        var P: [SIMD3<Float>]; var R: [Float]; var tracked: [Bool]
         var wrist: SIMD3<Float>; var u: Float; var chirality: Int32; var depth: Float; var lidar: Bool
         var points: [VNHumanHandPoseObservation.JointName: CGPoint]
     }
@@ -299,6 +299,8 @@ enum XRBridge {
         var directions = [SIMD3<Float>](repeating: .zero, count: 20)
         var cam = [SIMD3<Float>](repeating: .zero, count: 26)
         var R = [Float](repeating: 0.008, count: 26)
+        var tracked = [Bool](repeating: false, count: 26)
+        tracked[1] = true // Vision wrist landmark passed the configured confidence threshold
         cam[0] = .zero                         // palm
         cam[1] = wristCam                      // wrist
         R[0] = 0.020; R[1] = 0.020
@@ -316,6 +318,8 @@ enum XRBridge {
                 if let pt = pts[f[k]], pt.confidence > t.minConfidence {
                     let prior = previous.flatMap { $0.count == 20 ? $0[fi * 4 + k] : nil }
                     p = onRay(ray(pt.location), parent: parent, length: L, previous: prior)
+                    let jointIndex = fi == 0 ? 2 + k : 6 + (fi - 1) * 5 + 1 + k
+                    tracked[jointIndex] = true
                 } else {
                     let cached = previous.flatMap { $0.count == 20 ? $0[fi * 4 + k] : nil }
                     let direction = cached.flatMap { simd_length_squared($0) > 1e-8 ? $0 : nil } ?? prevDir
@@ -356,7 +360,7 @@ enum XRBridge {
         guard P.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
         P[0] = (P[1] + P[12]) / 2                                       // palm: between wrist and the middle knuckle (middle: 11 metacarpal, 12 MCP)
         let recognized = pts.filter { $0.value.confidence > t.minConfidence }.mapValues(\.location)
-        return Solved(P: P, R: R, wrist: P[1], u: Float(wrist.location.x), chirality: obs.chirality == .left ? 0 : 1, depth: depth, lidar: usedLiDAR, points: recognized)
+        return Solved(P: P, R: R, tracked: tracked, wrist: P[1], u: Float(wrist.location.x), chirality: obs.chirality == .left ? 0 : 1, depth: depth, lidar: usedLiDAR, points: recognized)
     }
 
     /// Joint orientations (OpenXR: -Z toward the fingertips, +Y out of the back of the hand, +X to the right of the hand): the palm's frame for the
@@ -466,7 +470,7 @@ enum XRBridge {
             // Predict from capture time to the current render window. Vision is asynchronous;
             // a fixed 15 ms lead leaves the hand visibly behind whenever inference takes longer.
             let lead = Float(max(0, min(0.080, now - sampleTime + 0.012)))
-            publishHand(idx, P, V, radii: s.R, lead: lead)
+            publishHand(idx, P, V, radii: s.R, tracked: s.tracked, lead: lead)
             func d(_ i: Int, _ j: Int) -> Float { simd_length(P[i] - P[j]) }
             let pinch = max(0, min(1, 1 - (d(5, 10) - 0.014) / (0.02 + 0.05 * (1 - t.pinchSensitivity))))
             let fist = max(0, min(1, (0.095 - (d(15, 0) + d(20, 0) + d(25, 0)) / 3) / 0.04))
@@ -477,7 +481,7 @@ enum XRBridge {
 
     /// Sends a hand to the runtime, drawn `lead` seconds ahead along its own velocity (the camera frame is already that old when it arrives).
     /// A resting hand is not pushed (speed gate), so noise is not amplified; a fast one is not left behind.
-    private static func publishHand(_ idx: Int32, _ P: [SIMD3<Float>], _ V: [SIMD3<Float>], radii R: [Float], lead: Float) {
+    private static func publishHand(_ idx: Int32, _ P: [SIMD3<Float>], _ V: [SIMD3<Float>], radii R: [Float], tracked: [Bool], lead: Float) {
         let wristSpeed = simd_length(V[1])
         let gate = min(1, max(0, (wristSpeed - 0.05) / 0.15))
         var Pp = P
@@ -502,8 +506,8 @@ enum XRBridge {
         }
         Pp[0] = (Pp[1] + Pp[12]) * 0.5
         let Q = orient(Pp, right: idx == 1)
-        var o = [Float](); o.reserveCapacity(26 * 8)
-        for i in 0..<Pp.count { o += [Pp[i].x, Pp[i].y, Pp[i].z, Q[i].imag.x, Q[i].imag.y, Q[i].imag.z, Q[i].real, R[i]] }
+        var o = [Float](); o.reserveCapacity(26 * 9)
+        for i in 0..<Pp.count { o += [Pp[i].x, Pp[i].y, Pp[i].z, Q[i].imag.x, Q[i].imag.y, Q[i].imag.z, Q[i].real, R[i], (i < tracked.count && tracked[i]) ? 1 : 0] }
         o.withUnsafeBufferPointer { olfx_xr_publish_hand(idx, 1, $0.baseAddress!) }
     }
 
@@ -511,7 +515,7 @@ enum XRBridge {
     static func noteMissed(_ idx: Int32) {
         let dt = CACurrentMediaTime() - (lastSeen[idx] ?? 0)
         guard dt <= 0.15, let P = prev[idx], let R = radii[idx] else { clearHand(idx); return }
-        publishHand(idx, P, [SIMD3<Float>](repeating: .zero, count: P.count), radii: R, lead: 0)
+        publishHand(idx, P, [SIMD3<Float>](repeating: .zero, count: P.count), radii: R, tracked: [Bool](repeating: false, count: 26), lead: 0)
     }
 
 }
