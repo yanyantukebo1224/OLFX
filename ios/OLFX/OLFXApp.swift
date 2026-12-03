@@ -97,8 +97,8 @@ private struct OLFXGameView: View {
     @MainActor
     private func observeLaunch() async {
         let native = app.report?.runsOnNativeRuntime == true
-        // When XR is enabled, never replace the stereo launch room with a native game's
-        // possibly blank flat surface before the runtime has actually presented both eyes.
+        // A created session is not enough: require a presented stereo frame before exposing the game surface.
+        // When XR is enabled, never replace the launch room with a possibly blank flat surface.
         let xrEnabled = UserDefaults.standard.object(forKey: "olfx.xr") as? Bool ?? true
         let start = CACurrentMediaTime()
         var firstNativeFrame: CFTimeInterval?
