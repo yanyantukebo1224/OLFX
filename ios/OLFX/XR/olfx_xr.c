@@ -368,8 +368,9 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		XrPosef w = { { hs.j[i][3], hs.j[i][4], hs.j[i][5], hs.j[i][6] }, { hs.j[i][0], hs.j[i][1], hs.j[i][2] } };
 		olfx_m_to_pose(olfx_m_mul(base_inv, olfx_pose_to_m(&w)), &out->jointLocations[i].pose);
 		out->jointLocations[i].radius = hs.j[i][7];
-		out->jointLocations[i].locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
-		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+		out->jointLocations[i].locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+		if (hs.j[i][8] > 0.5f)
+			out->jointLocations[i].locationFlags |= XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
 	}
 	return XR_SUCCESS;
 }
