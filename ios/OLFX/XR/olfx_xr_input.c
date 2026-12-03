@@ -115,6 +115,7 @@ static int eval_path(const char *p, float *x, float *y)
 		if (!strcmp(rest, btn[k].n)) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
 	if (!strcmp(rest, "grip/pose") || !strcmp(rest, "aim/pose")) return 1;
 	if (!strcmp(rest, "thumbrest/touch")) return 1; // supported Touch-controller affordance, currently no sensor
+	return 0; // unknown input paths must never fall through with an undefined result
 }
 
 // Combines all bindings of an action, restricted to one hand when subaction is given.
