@@ -262,7 +262,7 @@ enum XRBridge {
               let midMCP = pts[.middleMCP], midMCP.confidence > confidenceThreshold else { return nil }
         let fx = K[0][0], fy = K[1][1], cx = K[2][0], cy = K[2][1]
         let W = Float(size.width), H = Float(size.height)
-        func sensor(_ p: CGPoint) -> SIMD2<Float> { SIMD2((1 - Float(p.y)) * W, Float(p.x) * H) }   // .right orientation: upright -> original sensor pixels
+        func sensor(_ p: CGPoint) -> SIMD2<Float> { SIMD2((1 - Float(p.y)) * W, (1 - Float(p.x)) * H) }   // VN .right: lower-left normalized point -> raw top-left sensor pixels
         func ray(_ p: CGPoint) -> SIMD3<Float> { let s = sensor(p); return SIMD3((s.x - cx) / fx, -(s.y - cy) / fy, -1) }
         let sw = sensor(wrist.location), sm = sensor(midMCP.location)
         let lenPx = simd_length(sw - sm)
