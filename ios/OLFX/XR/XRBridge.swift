@@ -305,7 +305,7 @@ enum XRBridge {
             for k in 0..<4 {
                 let L = boneLen[fi][k] * scale
                 var p: SIMD3<Float>
-                if let pt = pts[f[k]], pt.confidence > 0.2 {
+                if let pt = pts[f[k]], pt.confidence > t.minConfidence {
                     let prior = previous.flatMap { $0.count == 20 ? $0[fi * 4 + k] : nil }
                     p = onRay(ray(pt.location), parent: parent, length: L, previous: prior)
                 } else {
@@ -347,7 +347,7 @@ enum XRBridge {
         // joint index map (OpenXR order): 0 palm, 1 wrist, 2-5 thumb, 6-10 index, 11-15 middle, 16-20 ring, 21-25 little
         guard P.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
         P[0] = (P[1] + P[12]) / 2                                       // palm: between wrist and the middle knuckle (middle: 11 metacarpal, 12 MCP)
-        let recognized = pts.filter { $0.value.confidence > 0.2 }.mapValues(\.location)
+        let recognized = pts.filter { $0.value.confidence > t.minConfidence }.mapValues(\.location)
         return Solved(P: P, R: R, wrist: P[1], u: Float(wrist.location.x), chirality: obs.chirality == .left ? 0 : 1, depth: depth, lidar: usedLiDAR, points: recognized)
     }
 
