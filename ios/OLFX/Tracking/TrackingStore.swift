@@ -207,6 +207,12 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
                 return
             }
             let observations = req.results ?? []
+            // A Vision request can finish after the user disables hand tracking or
+            // leaves the game. Never let an in-flight frame resurrect stale hands.
+            guard let self, self.handsOn, self.running else {
+                DispatchQueue.main.async { self?.busy = false }
+                return
+            }
             let found = XRBridge.publishAll(observations, cameraToWorld: camT, K: K, size: imgSize, depthMap: depth, captureTime: captureTime)
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
             let seen = Set(found.map(\.idx))
