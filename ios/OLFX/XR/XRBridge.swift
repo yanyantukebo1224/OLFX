@@ -134,7 +134,15 @@ enum XRBridge {
             if let s {
                 m(s * 2, stickX); m(s * 2 + 1, stickY); m(4 + s, trig); m(6 + s, grip); m(13 + s, click)
             }
-            m(8, a); m(9, b); m(10, x); m(11, y); m(12, menu)
+            // A single Joy-Con only owns the face-button pair on its side. Do not merge
+            // both controllers into one A/B/X/Y state: that makes left input leak into right actions.
+            if let s {
+                if s == 0 { m(10, x); m(11, y) }
+                else { m(8, a); m(9, b) }
+            } else {
+                m(8, a); m(9, b); m(10, x); m(11, y)
+            }
+            m(12, menu)
             // gyro pose (Joy-Con): relative to where it pointed at the last recenter, so "forward" is wherever you hold it at first.
             // A Joy-Con pair is one controller: its motion drives the right hand.
             let isJoy = ((c.vendorName ?? "") + (c.productCategory)).lowercased().contains("joy")
