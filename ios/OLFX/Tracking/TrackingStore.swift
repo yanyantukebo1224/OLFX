@@ -217,11 +217,11 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
             let viz = found.map { HandViz(id: $0.idx, points: $0.points, metrics: $0.m) }
             let seen = Set(found.map(\.idx))
             for i in [Int32(0), 1] where !seen.contains(i) { XRBridge.noteMissed(i) }
-            if let self, CACurrentMediaTime() - self.lastVisionDiagnostic >= 1 {
+            if CACurrentMediaTime() - self.lastVisionDiagnostic >= 1 {
                 self.lastVisionDiagnostic = CACurrentMediaTime()
                 HuskLog.log("tracking", "Vision observations=\(observations.count) solved=\(found.count) slots=\(found.map { Int($0.idx) }) handsOn=\(self.handsOn) engine=\(self.engineRaw)")
             }
-            DispatchQueue.main.async { self?.hands = viz; self?.busy = false }
+            DispatchQueue.main.async { self.hands = viz; self.busy = false }
         }
     }
 }
