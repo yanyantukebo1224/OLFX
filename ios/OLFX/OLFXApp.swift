@@ -97,6 +97,9 @@ private struct OLFXGameView: View {
     @MainActor
     private func observeLaunch() async {
         let native = app.report?.runsOnNativeRuntime == true
+        // When XR is enabled, never replace the stereo launch room with a native game's
+        // possibly blank flat surface before the runtime has actually presented both eyes.
+        let xrEnabled = UserDefaults.standard.object(forKey: "olfx.xr") as? Bool ?? true
         let start = CACurrentMediaTime()
         var firstNativeFrame: CFTimeInterval?
         var reportedEntitlement = false
@@ -119,7 +122,7 @@ private struct OLFXGameView: View {
                     if firstNativeFrame == nil { firstNativeFrame = now }
                 }
                 if !failed && (xr == 2 || app.report?.webKind != nil ||
-                    (xr == 0 && firstNativeFrame.map { now - $0 >= 1 } == true)) {
+                    (!xrEnabled && xr == 0 && firstNativeFrame.map { now - $0 >= 1 } == true)) {
                     withAnimation(.easeOut(duration: 0.25)) { showingRoom = false }
                     if metaCheckFailed { entitlementUnavailable = true }
                 } else if failed {

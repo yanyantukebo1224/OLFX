@@ -1,0 +1,11 @@
+diff --git a/src/app/Husk/TLUnityView.swift b/src/app/Husk/TLUnityView.swift
+--- a/src/app/Husk/TLUnityView.swift
++++ b/src/app/Husk/TLUnityView.swift
+@@ -97,7 +97,7 @@
+         stats.isUserInteractionEnabled = false
+         stats.text = " "
+-        if engine == .unity { addSubview(stats) }
++        // OLFX: the optional toolbar already exposes stats; don't overlay a permanent debug label.
+         if engine == .unity {
+             TLUnityUIView.cocosView = self
+             TLUnityUIView.installUnityKeyboardHandler()

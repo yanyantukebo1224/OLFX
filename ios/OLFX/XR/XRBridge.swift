@@ -255,11 +255,14 @@ enum XRBridge {
 
     private static func solve(_ obs: VNHumanHandPoseObservation, cameraToWorld: simd_float4x4, K: simd_float3x3, size: CGSize, depthMap: CVPixelBuffer?) -> Solved? {
         let t = tuning
-        guard let pts = try? obs.recognizedPoints(.all), let wrist = pts[.wrist], wrist.confidence > t.minConfidence,
-              let midMCP = pts[.middleMCP], midMCP.confidence > t.minConfidence else { return nil }
+        // Wrist and MCP confidence is often lower than fingertip confidence on a monocular phone camera.
+        // Keep the user's threshold when they lower it, but don't reject an otherwise usable hand at >0.2.
+        let confidenceThreshold = min(t.minConfidence, 0.20)
+        guard let pts = try? obs.recognizedPoints(.all), let wrist = pts[.wrist], wrist.confidence > confidenceThreshold,
+              let midMCP = pts[.middleMCP], midMCP.confidence > confidenceThreshold else { return nil }
         let fx = K[0][0], fy = K[1][1], cx = K[2][0], cy = K[2][1]
         let W = Float(size.width), H = Float(size.height)
-        func sensor(_ p: CGPoint) -> SIMD2<Float> { SIMD2((1 - Float(p.y)) * W, (1 - Float(p.x)) * H) }   // upright -> sensor px
+        func sensor(_ p: CGPoint) -> SIMD2<Float> { SIMD2((1 - Float(p.y)) * W, Float(p.x) * H) }   // .right orientation: upright -> original sensor pixels
         func ray(_ p: CGPoint) -> SIMD3<Float> { let s = sensor(p); return SIMD3((s.x - cx) / fx, -(s.y - cy) / fy, -1) }
         let sw = sensor(wrist.location), sm = sensor(midMCP.location)
         let lenPx = simd_length(sw - sm)
@@ -273,9 +276,15 @@ enum XRBridge {
             (.indexMCP, .littleMCP, 0.055)
         ]
         for (a, b, metres) in spans {
-            if let pa = pts[a], let pb = pts[b], pa.confidence > t.minConfidence, pb.confidence > t.minConfidence {
-                let pixels = simd_length(sensor(pa.location) - sensor(pb.location))
-                if pixels > 6 { depthCandidates.append(fx * metres * scale / pixels) }
+            if let pa = pts[a], let pb = pts[b], pa.confidence > confidenceThreshold, pb.confidence > confidenceThreshold {
+                let delta = sensor(pa.location) - sensor(pb.location)
+                let pixels = simd_length(delta)
+                if pixels > 6 {
+                    // Use the focal length along this span's actual image direction (fx and fy can differ).
+                    let nx = delta.x / pixels, ny = delta.y / pixels
+                    let focal = sqrt((nx * fx) * (nx * fx) + (ny * fy) * (ny * fy))
+                    depthCandidates.append(focal * metres * scale / pixels)
+                }
             }
         }
         guard !depthCandidates.isEmpty else { return nil }
@@ -317,7 +326,7 @@ enum XRBridge {
             for k in 0..<4 {
                 let L = boneLen[fi][k] * scale
                 var p: SIMD3<Float>
-                if let pt = pts[f[k]], pt.confidence > t.minConfidence {
+                if let pt = pts[f[k]], pt.confidence > confidenceThreshold {
                     let prior = previous.flatMap { $0.count == 20 ? $0[fi * 4 + k] : nil }
                     p = onRay(ray(pt.location), parent: parent, length: L, previous: prior)
                     let jointIndex = fi == 0 ? 2 + k : 6 + (fi - 1) * 5 + 1 + k
@@ -361,7 +370,7 @@ enum XRBridge {
         // joint index map (OpenXR order): 0 palm, 1 wrist, 2-5 thumb, 6-10 index, 11-15 middle, 16-20 ring, 21-25 little
         guard P.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
         P[0] = (P[1] + P[12]) / 2                                       // palm: between wrist and the middle knuckle (middle: 11 metacarpal, 12 MCP)
-        let recognized = pts.filter { $0.value.confidence > t.minConfidence }.mapValues(\.location)
+        let recognized = pts.filter { $0.value.confidence > confidenceThreshold }.mapValues(\.location)
         return Solved(P: P, R: R, tracked: tracked, wrist: P[1], u: Float(wrist.location.x), chirality: obs.chirality == .left ? 0 : 1, depth: depth, lidar: usedLiDAR, points: recognized)
     }
 
