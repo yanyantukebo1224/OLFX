@@ -24,7 +24,7 @@ struct HandViz: Identifiable {
 final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
     @AppStorage("handEngine") var engineRaw = HandEngine.appleVision.rawValue
     @AppStorage("sixDoF") var sixDoF = true { didSet { reconfigure() } }
-    @AppStorage("handsOn") var handsOn = true
+    @AppStorage("handsOn") var handsOn = true { didSet {\n        if !handsOn { XRBridge.clearHand(0); XRBridge.clearHand(1); hands = [] }\n        else { lastVision = 0 }\n    } }
     @AppStorage("olfx.xr") var xrInGames = true
     @AppStorage("olfx.ovrpGLES") var ovrpGLES = false      // Oculus-plugin games: try real VR through OpenGL ES (experimental)
     @AppStorage("trk.smoothing") var smoothing = 0.35 { didSet { push() } }
