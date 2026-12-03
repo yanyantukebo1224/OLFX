@@ -45,6 +45,7 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
     private var lastVision = CACurrentMediaTime()
     private var lastTrackingDiagnostic = 0.0
     private var lastVisionDiagnostic = 0.0
+    private var didLogMediaPipeFallback = false
     private let arQueue = DispatchQueue(label: "olfx.ar", qos: .userInteractive)
     /// "full": ARKit 6DoF + Apple Vision hands.  "gamepad": no camera at all (best speed); head = phone gyro (3DoF), controllers = gamepad / Joy-Cons.
     @AppStorage("trk.mode") var modeRaw = "full"
