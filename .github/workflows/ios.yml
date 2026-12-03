@@ -17,6 +17,29 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Husk builds QEMU, ANGLE, virglrenderer and MoltenVK from source.
+      # Keep its pinned source tree, downloaded archives and completed build
+      # stamps between runs; build_husk.sh already skips stamped stages.
+      - name: Cache Husk toolchain and native outputs
+        uses: actions/cache@v4
+        with:
+          path: ios/third_party/Husk
+          key: husk-ios26-afe83d45b31194c4cc9f7b3db7ec2c757db8346e-${{ hashFiles('ios/patches/*.patch', 'ios/scripts/build_husk.sh') }}
+          restore-keys: |
+            husk-ios26-afe83d45b31194c4cc9f7b3db7ec2c757db8346e-
+
+      # Keep Xcode's object/module cache so source-only changes don't rebuild
+      # every unchanged Swift/C target from scratch.
+      - name: Cache Xcode derived data
+        uses: actions/cache@v4
+        with:
+          path: ios/build
+          key: olfx-xcode-ios26-${{ hashFiles('ios/project.yml', 'ios/OLFX/**/*.swift', 'ios/OLFX/**/*.c', 'ios/OLFX/**/*.h') }}
+          restore-keys: |
+            olfx-xcode-ios26-
       - run: brew install xcodegen meson ninja pkg-config qemu
       - run: rustup target add aarch64-apple-ios
       - name: Install Python build dependencies
