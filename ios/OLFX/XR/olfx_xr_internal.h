@@ -23,7 +23,7 @@ olfx_mat4 olfx_m_mul(olfx_mat4 a, olfx_mat4 b);
 void olfx_m_to_pose(olfx_mat4 a, XrPosef *p);
 olfx_mat4 olfx_pose_to_m(const XrPosef *p);
 
-typedef struct { float j[XR_HAND_JOINT_COUNT_EXT][9]; int active; } olfx_hand;   // world: px py pz qx qy qz qw radius
+typedef struct { float j[XR_HAND_JOINT_COUNT_EXT][9]; int active; } olfx_hand;   // world: px py pz qx qy qz qw radius tracked(0/1)
 void olfx_get_hand(int hand, olfx_hand *out);
 // v[0..14]: lx ly rx ry lTrig rTrig lGrip rGrip A B X Y menu lClick rClick; v[16..19]/v[20..23]: left/right controller orientation (x y z w, relative
 // to the user's heading, from the Joy-Con gyro); v[24]/v[25]: that pose is valid.
