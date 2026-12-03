@@ -133,6 +133,38 @@ void olfx_trace(const char *name)
 	if (c && (c <= 3 || c % 1000 == 0)) OLFX_LOG("call %s #%u", name, c);
 }
 
+// Build a hand-driven pointer pose from the index finger, independent of the
+// controller grip pose. The fingertip is the ray origin; DIP -> tip defines -Z.
+// This lets a tracked hand aim at UI while a Joy-Con continues to supply grip pose.
+static int olfx_hand_aim_world(const olfx_hand *h, olfx_mat4 *out)
+{
+	float fx = h->j[10][0] - h->j[9][0];
+	float fy = h->j[10][1] - h->j[9][1];
+	float fz = h->j[10][2] - h->j[9][2];
+	float fl = sqrtf(fx*fx + fy*fy + fz*fz);
+	if (!isfinite(fl) || fl < 1e-4f) return 0;
+	fx /= fl; fy /= fl; fz /= fl;
+	float zx = -fx, zy = -fy, zz = -fz;
+	float ax = h->j[22][0] - h->j[7][0];
+	float ay = h->j[22][1] - h->j[7][1];
+	float az = h->j[22][2] - h->j[7][2];
+	float dot = ax*zx + ay*zy + az*zz;
+	ax -= dot*zx; ay -= dot*zy; az -= dot*zz;
+	float al = sqrtf(ax*ax + ay*ay + az*az);
+	if (!isfinite(al) || al < 1e-4f) return 0;
+	ax /= al; ay /= al; az /= al;
+	float yx = zy*az - zz*ay, yy = zz*ax - zx*az, yz = zx*ay - zy*ax;
+	float yl = sqrtf(yx*yx + yy*yy + yz*yz);
+	if (!isfinite(yl) || yl < 1e-4f) return 0;
+	yx /= yl; yy /= yl; yz /= yl;
+	*out = olfx_m_identity();
+	out->m[0] = ax; out->m[1] = ay; out->m[2] = az;
+	out->m[4] = yx; out->m[5] = yy; out->m[6] = yz;
+	out->m[8] = zx; out->m[9] = zy; out->m[10] = zz;
+	out->m[12] = h->j[10][0]; out->m[13] = h->j[10][1]; out->m[14] = h->j[10][2];
+	return 1;
+}
+
 olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 {
 	if (valid) *valid = 1;
@@ -168,8 +200,14 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 			rot.m[13] = head.m[13] - 0.35f;
 			rot.m[14] = head.m[14] + yaw.m[2] * side + yaw.m[10] * -0.35f;
 		}
-		// OpenXR grip pose is the palm/grip origin. Aim pose is slightly forward along
-		// the controller's local -Z axis; the application's poseInActionSpace is applied after it.
+		// Keep the two sources independent: grip is Joy-Con pose, while aim is
+		// the index-finger ray whenever a hand is visible. The hand skeleton is
+		// still published through XR_EXT_hand_tracking at the same time.
+		if (s->is_aim && h.active) {
+			olfx_mat4 hand_aim;
+			if (olfx_hand_aim_world(&h, &hand_aim))
+				return olfx_m_mul(hand_aim, olfx_pose_to_m(&s->offset));
+		}
 		if (s->is_aim) {
 			XrPosef aim = { { 0, 0, 0, 1 }, { 0, 0, -0.06f } };
 			rot = olfx_m_mul(rot, olfx_pose_to_m(&aim));
@@ -180,8 +218,13 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 	XrPosef p = { { h.j[0][3], h.j[0][4], h.j[0][5], h.j[0][6] }, { h.j[0][0], h.j[0][1], h.j[0][2] } };   // palm
 	olfx_mat4 hand_pose = olfx_pose_to_m(&p);
 	if (s->is_aim) {
-		XrPosef aim = { { 0, 0, 0, 1 }, { 0, 0, -0.06f } };
-		hand_pose = olfx_m_mul(hand_pose, olfx_pose_to_m(&aim));
+		olfx_mat4 hand_aim;
+		if (olfx_hand_aim_world(&h, &hand_aim))
+			hand_pose = hand_aim;
+		else {
+			XrPosef aim = { { 0, 0, 0, 1 }, { 0, 0, -0.06f } };
+			hand_pose = olfx_m_mul(hand_pose, olfx_pose_to_m(&aim));
+		}
 	}
 	return olfx_m_mul(hand_pose, olfx_pose_to_m(&s->offset));
 }
