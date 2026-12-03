@@ -188,7 +188,11 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
                 DispatchQueue.main.async { self.preview = out; self.previewBusy = false }
             }
         }
-        guard handsOn, engine == .appleVision, !busy, now - lastVision >= 1.0 / max(5, min(handHz, 30)) else { return }
+        guard handsOn, !busy, now - lastVision >= 1.0 / max(5, min(handHz, 30)) else { return }
+        if engine == .mediaPipe && !didLogMediaPipeFallback {
+            didLogMediaPipeFallback = true
+            HuskLog.log("tracking", "MediaPipe engine is not implemented in this build; using Apple Vision fallback")
+        }
         lastVision = now; busy = true
         let camT = cam.transform, K = cam.intrinsics, depth = frame.sceneDepth?.depthMap, captureTime = frame.timestamp
         let imgSize = CGSize(width: CVPixelBufferGetWidth(buf), height: CVPixelBufferGetHeight(buf))
