@@ -332,12 +332,25 @@ OLFX_FN(xrCreateReferenceSpace)(XrSession s, const XrReferenceSpaceCreateInfo *c
 {
 	(void)s; XrReferenceSpaceType t = ci->referenceSpaceType;
 	if (t != XR_REFERENCE_SPACE_TYPE_VIEW && t != XR_REFERENCE_SPACE_TYPE_LOCAL && t != XR_REFERENCE_SPACE_TYPE_STAGE && (int)t != OLFX_RS_LOCAL_FLOOR) return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
-	olfx_space *sp = calloc(1, sizeof *sp); sp->type = t; sp->offset = ci->poseInReferenceSpace; *out = (XrSpace)sp; return XR_SUCCESS;
+	olfx_space *sp = calloc(1, sizeof *sp); if (!sp) return XR_ERROR_OUT_OF_MEMORY;
+	sp->type = t; sp->offset = ci->poseInReferenceSpace; sp->magic = OLFX_SPACE_MAGIC; sp->session = s;
+	*out = (XrSpace)sp; return XR_SUCCESS;
 }
-OLFX_FN(xrDestroySpace)(XrSpace sp) { free(sp); return XR_SUCCESS; }
+OLFX_FN(xrDestroySpace)(XrSpace handle)
+{
+	if (!handle) return XR_ERROR_HANDLE_INVALID;
+	olfx_space *sp = (olfx_space *)handle;
+	if (sp->magic != OLFX_SPACE_MAGIC) return XR_ERROR_HANDLE_INVALID;
+	sp->magic = 0; free(sp); return XR_SUCCESS;
+}
 OLFX_FN(xrLocateSpace)(XrSpace space, XrSpace base, XrTime t, XrSpaceLocation *loc)
 {
-	(void)t; int va, vb;
+	(void)t;
+	if (!space || !base || !loc) return XR_ERROR_VALIDATION_FAILURE;
+	olfx_space *a_space = (olfx_space *)space, *b_space = (olfx_space *)base;
+	if (a_space->magic != OLFX_SPACE_MAGIC || b_space->magic != OLFX_SPACE_MAGIC ||
+	    a_space->session != (XrSession)&g_sess || b_space->session != (XrSession)&g_sess) return XR_ERROR_HANDLE_INVALID;
+	int va, vb;
 	for (XrBaseOutStructure *n = (XrBaseOutStructure *)loc->next; n; n = n->next)
 		if (n->type == XR_TYPE_SPACE_VELOCITY) { XrSpaceVelocity *v = (XrSpaceVelocity *)n; v->velocityFlags = 0; v->linearVelocity = (XrVector3f){ 0, 0, 0 }; v->angularVelocity = (XrVector3f){ 0, 0, 0 }; }
 	olfx_mat4 a = olfx_space_world((olfx_space *)space, &va), b = olfx_space_world((olfx_space *)base, &vb);
@@ -400,6 +413,8 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		return XR_ERROR_HANDLE_INVALID;
 	if (!li->baseSpace || out->jointCount != XR_HAND_JOINT_COUNT_EXT || !out->jointLocations)
 		return XR_ERROR_VALIDATION_FAILURE;
+	olfx_space *base_space = (olfx_space *)li->baseSpace;
+	if (base_space->magic != OLFX_SPACE_MAGIC || base_space->session != h->session) return XR_ERROR_HANDLE_INVALID;
 	if (li->time <= 0) return XR_ERROR_TIME_INVALID;
 	XrHandJointVelocitiesEXT *velocities = NULL;
 	XrHandTrackingAimStateFB *aim_state = NULL;
