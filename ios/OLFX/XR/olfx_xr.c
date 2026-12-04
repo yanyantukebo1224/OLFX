@@ -28,6 +28,7 @@ static olfx_hand g_hand[2];
 // A hand is only considered tracked while its producer keeps publishing fresh samples.
 // CLOCK_MONOTONIC is also the clock domain used by OpenXR XrTime in this runtime.
 static XrTime g_hand_sample_time[2];
+static XrTime g_hand_published_time[2];
 #define OLFX_HAND_STALE_NS 350000000LL
 static olfx_pad g_pad;
 
@@ -46,7 +47,7 @@ int olfx_loading_poses(float *head, float *hands)
 	if (g_head_valid) mask |= 4;
 	XrTime now = olfx_now();
 	for (int h = 0; h < 2; h++) {
-		if (!g_hand[h].active || g_hand_sample_time[h] <= 0 || now < g_hand_sample_time[h] || now - g_hand_sample_time[h] > OLFX_HAND_STALE_NS) continue;
+		if (!g_hand[h].active || g_hand_published_time[h] <= 0 || now < g_hand_published_time[h] || now - g_hand_published_time[h] > OLFX_HAND_STALE_NS) continue;
 		mask |= 1 << h;
 		for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; j++)
 			memcpy(hands + (h * XR_HAND_JOINT_COUNT_EXT + j) * 3, g_hand[h].j[j], 3 * sizeof(float));
@@ -65,9 +66,14 @@ void olfx_xr_publish_hand_at(int hand, int active, const float *joints, int64_t 
 		memcpy(g_hand[hand].j, joints, sizeof g_hand[hand].j);
 		// The producer timestamp is captured on the ARSession callback before Vision's async work.
 		// A zero timestamp keeps compatibility with callers that only know publication time.
-		g_hand_sample_time[hand] = sample_time_ns > 0 ? (XrTime)sample_time_ns : olfx_now();
+		XrTime published = olfx_now();
+		XrTime sample = sample_time_ns > 0 ? (XrTime)sample_time_ns : published;
+		if (sample > published) sample = published;
+		g_hand_sample_time[hand] = sample;
+		g_hand_published_time[hand] = published;
 	} else {
 		g_hand_sample_time[hand] = 0;
+		g_hand_published_time[hand] = 0;
 	}
 	pthread_mutex_unlock(&g_mu);
 }
@@ -82,8 +88,8 @@ void olfx_get_hand(int hand, olfx_hand *out)
 	if (hand < 0 || hand > 1) { memset(out, 0, sizeof *out); return; }
 	pthread_mutex_lock(&g_mu);
 	*out = g_hand[hand];
-	XrTime now = olfx_now(), sample = g_hand_sample_time[hand];
-	if (!sample || now < sample || now - sample > OLFX_HAND_STALE_NS) out->active = 0;
+	XrTime now = olfx_now(), published = g_hand_published_time[hand];
+	if (!published || now < published || now - published > OLFX_HAND_STALE_NS) out->active = 0;
 	pthread_mutex_unlock(&g_mu);
 }
 void olfx_get_pad(olfx_pad *out) { pthread_mutex_lock(&g_mu); *out = g_pad; pthread_mutex_unlock(&g_mu); }
@@ -390,10 +396,12 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 	static atomic_uint locate_calls;
 	unsigned call = atomic_fetch_add(&locate_calls, 1) + 1;
 	if (call <= 4 || call % 120 == 0) {
-		pthread_mutex_lock(&g_mu); XrTime sample = g_hand_sample_time[h->hand]; pthread_mutex_unlock(&g_mu);
-		XrTime age = sample > 0 && olfx_now() >= sample ? (olfx_now() - sample) / 1000000LL : -1;
-		OLFX_LOG("hand locate #%u side=%s active=%d sample_age_ms=%lld requested_time=%lld", call,
-		         h->hand == 0 ? "left" : "right", (int)out->isActive, (long long)age, (long long)li->time);
+		pthread_mutex_lock(&g_mu); XrTime sample = g_hand_sample_time[h->hand], published = g_hand_published_time[h->hand]; pthread_mutex_unlock(&g_mu);
+		XrTime now = olfx_now();
+		XrTime sample_age = sample > 0 && now >= sample ? (now - sample) / 1000000LL : -1;
+		XrTime publish_age = published > 0 && now >= published ? (now - published) / 1000000LL : -1;
+		OLFX_LOG("hand locate #%u side=%s active=%d sample_age_ms=%lld publish_age_ms=%lld requested_time=%lld", call,
+		         h->hand == 0 ? "left" : "right", (int)out->isActive, (long long)sample_age, (long long)publish_age, (long long)li->time);
 	}
 	if (!hs.active) {
 		for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
