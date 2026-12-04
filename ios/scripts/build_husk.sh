@@ -13,9 +13,15 @@ if [ ! -d "$HUSK/.git" ]; then
 fi
 git -C "$HUSK" fetch --quiet origin "$PIN" 2>/dev/null || true
 git -C "$HUSK" checkout --quiet "$PIN"
-# OLFX patches (Husk answers dlsym on a game's OpenXR loader with our runtime): applied once.
+# Apply every pinned OLFX patch in lexical order. A mismatch must fail the build,
+# never silently produce an IPA with a missing Loader/Runtime fix.
 for P in "$IOS"/patches/*.patch; do
-  if git -C "$HUSK" apply --check "$P" 2>/dev/null; then git -C "$HUSK" apply "$P"; fi
+  [ -f "$P" ] || continue
+  if ! git -C "$HUSK" apply --check "$P"; then
+    echo "error: Husk patch does not apply: $P" >&2
+    exit 1
+  fi
+  git -C "$HUSK" apply "$P"
 done
 
 cd "$HUSK"
