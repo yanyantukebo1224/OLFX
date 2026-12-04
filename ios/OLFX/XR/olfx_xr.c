@@ -454,11 +454,7 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		                      { hs.j[10][0], hs.j[10][1], hs.j[10][2] } };
 		olfx_m_to_pose(olfx_m_mul(base_inv, olfx_pose_to_m(&aim_world)), &aim_state->aimPose);
 		float pinch[4]; const int tips[4] = { 10, 15, 20, 25 };
-		for (int k = 0; k < 4; ++k) {
-			float dx = hs.j[5][0] - hs.j[tips[k]][0], dy = hs.j[5][1] - hs.j[tips[k]][1], dz = hs.j[5][2] - hs.j[tips[k]][2];
-			float d = sqrtf(dx*dx + dy*dy + dz*dz);
-			pinch[k] = fminf(1.0f, fmaxf(0.0f, 1.0f - (d - 0.012f) / 0.035f));
-		}
+		for (int k = 0; k < 4; ++k) pinch[k] = olfx_xr_hand_pinch(&hs, tips[k]);
 		aim_state->status = XR_HAND_TRACKING_AIM_COMPUTED_BIT_FB | XR_HAND_TRACKING_AIM_VALID_BIT_FB;
 		if (pinch[0] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB;
 		if (pinch[1] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB;
