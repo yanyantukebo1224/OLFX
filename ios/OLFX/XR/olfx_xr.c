@@ -189,30 +189,29 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 	}
 	olfx_hand h; olfx_get_hand(s->hand, &h);
 	olfx_pad pad; olfx_get_pad(&pad);
-	if (pad.v[24 + s->hand] >= 0.5f || !h.active) {
-		// Prefer the controller gyro when available; its position is estimated relative to the head.
-		if (pad.v[24 + s->hand] < 0.5f) { if (valid) *valid = 0; return olfx_m_identity(); }
+	/* Prefer real hand pose when available. A controller pose is a separate
+	 * fallback source; do not silently replace tracked hand poses with gyro data. */
+	if (!h.active && pad.v[24 + s->hand] >= 0.5f) {
 		if (valid) *valid = 2; // Orientation tracked; position is an estimate, not 6DoF.
 		olfx_mat4 head = head_world();
-		float fx = -head.m[8], fz = -head.m[10], len = sqrtf(fx*fx + fz*fz);      // the head's heading (yaw only)
+		float fx = -head.m[8], fz = -head.m[10], len = sqrtf(fx*fx + fz*fz);
 		if (len < 1e-4f) { fx = 0; fz = -1; len = 1; }
 		fx /= len; fz /= len;
-		olfx_mat4 yaw = olfx_m_identity();                                        // maps -Z to the heading
+		olfx_mat4 yaw = olfx_m_identity();
 		yaw.m[0] = -fz; yaw.m[2] = fx; yaw.m[8] = -fx; yaw.m[10] = -fz;
 		XrPosef p = { { pad.v[16 + 4 * s->hand], pad.v[17 + 4 * s->hand], pad.v[18 + 4 * s->hand], pad.v[19 + 4 * s->hand] }, { 0, 0, 0 } };
 		olfx_mat4 rot = olfx_m_mul(yaw, olfx_pose_to_m(&p));
 		float side = s->hand == 0 ? -0.22f : 0.22f;
-		rot.m[12] = head.m[12] + yaw.m[0] * side + yaw.m[8] * -0.35f;             // 22 cm to the side, 35 cm ahead
-		rot.m[13] = head.m[13] - 0.35f;                                          // and 35 cm below the eyes
+		rot.m[12] = head.m[12] + yaw.m[0] * side + yaw.m[8] * -0.35f;
+		rot.m[13] = head.m[13] - 0.35f;
 		rot.m[14] = head.m[14] + yaw.m[2] * side + yaw.m[10] * -0.35f;
-		if (s->is_aim) {
-			// Touch-style aim origin sits slightly forward of the grip centre.
-			rot.m[12] -= rot.m[8] * 0.05f;
-			rot.m[13] -= rot.m[9] * 0.05f;
-			rot.m[14] -= rot.m[10] * 0.05f;
-		}
+		float forward = s->pose_kind == 1 ? 0.05f : s->pose_kind == 2 ? 0.035f : s->pose_kind == 3 ? 0.08f : 0.0f;
+		rot.m[12] -= rot.m[8] * forward;
+		rot.m[13] -= rot.m[9] * forward;
+		rot.m[14] -= rot.m[10] * forward;
 		return olfx_m_mul(rot, olfx_pose_to_m(&s->offset));
 	}
+	if (!h.active) { if (valid) *valid = 0; return olfx_m_identity(); }
 	// Pose kinds: grip=0 (palm), aim=1 (index tip), pinch=2 (thumb/index midpoint), poke=3 (index tip).
 	int joint = (s->pose_kind == 1 || s->pose_kind == 3) ? 10 : 0;
 	XrPosef p = { { h.j[joint][3], h.j[joint][4], h.j[joint][5], h.j[joint][6] },
