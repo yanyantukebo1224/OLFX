@@ -357,6 +357,7 @@ OLFX_FN(xrCreateHandTrackerEXT)(XrSession s, const XrHandTrackerCreateInfoEXT *c
 	h->hand = ci->hand == XR_HAND_LEFT_EXT ? 0 : 1;
 	h->session = s; h->magic = OLFX_HAND_TRACKER_MAGIC;
 	*out = (XrHandTrackerEXT)h;
+	OLFX_LOG("hand tracker created: %s jointSet=%d", h->hand == 0 ? "left" : "right", (int)ci->handJointSet);
 	return XR_SUCCESS;
 }
 OLFX_FN(xrDestroyHandTrackerEXT)(XrHandTrackerEXT ht)
@@ -385,6 +386,14 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 	}
 	olfx_hand hs; olfx_get_hand(h->hand, &hs);
 	out->isActive = hs.active ? XR_TRUE : XR_FALSE;
+	static atomic_uint locate_calls;
+	unsigned call = atomic_fetch_add(&locate_calls, 1) + 1;
+	if (call <= 4 || call % 120 == 0) {
+		pthread_mutex_lock(&g_mu); XrTime sample = g_hand_sample_time[h->hand]; pthread_mutex_unlock(&g_mu);
+		XrTime age = sample > 0 && olfx_now() >= sample ? (olfx_now() - sample) / 1000000LL : -1;
+		OLFX_LOG("hand locate #%u side=%s active=%d sample_age_ms=%lld requested_time=%lld", call,
+		         h->hand == 0 ? "left" : "right", (int)out->isActive, (long long)age, (long long)li->time);
+	}
 	if (!hs.active) {
 		for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
 			memset(&out->jointLocations[i], 0, sizeof(out->jointLocations[i]));
