@@ -167,6 +167,7 @@ void xrr_hands_sync(XrTime time) {
         hand_state_reset(&st);
         st.RequestedTimeStamp = (double)time * 1e-9;
         st.SampleTimeStamp = st.RequestedTimeStamp;
+        int frame_valid = 0;
         if (r == XR_SUCCESS && loc.isActive) {
             int all_valid = 1;
             for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; i++) {
@@ -174,9 +175,11 @@ void xrr_hands_sync(XrTime time) {
                     (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) all_valid = 0;
             }
             /* Do not claim valid input if even one required joint is invalid. */
+            frame_valid = all_valid;
             st.Status = HAND_TRACKED | (all_valid ? INPUT_VALID : 0);
             st.HandConfidence = all_valid ? CONFIDENCE_HIGH : 0;
             for (int f = 0; f < 5; f++) st.FingerConfidences[f] = st.HandConfidence;
+            if (all_valid) {
             const XrHandJointLocationEXT *w = &joints[XR_HAND_JOINT_WRIST_EXT];
             // OpenXR joint frames point -Z along the bone; OVR bone frames point +X (right) / -X (left) along it.
             // Debug: `adb shell setprop debug.olfx.hand N` (0..8) picks the frame fix, debug.olfx.handmirror 0/1 mirrors the left hand.
@@ -246,8 +249,9 @@ void xrr_hands_sync(XrTime time) {
                 if (aim.status & XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB) st.Status |= (1 << 8);
                 if (aim.status & XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB) st.Status |= (1 << 6);
             }
+            }
         }
-        if (!(r == XR_SUCCESS && loc.isActive)) { s_hgrip[h] = 0; s_htrig[h] = 0; }
+        if (!(r == XR_SUCCESS && loc.isActive && frame_valid)) { s_hgrip[h] = 0; s_htrig[h] = 0; }
         unsigned seq = __atomic_load_n(&s_snap[h].seq, __ATOMIC_RELAXED);
         __atomic_store_n(&s_snap[h].seq, seq + 1, __ATOMIC_RELAXED);
         __atomic_thread_fence(__ATOMIC_RELEASE);
