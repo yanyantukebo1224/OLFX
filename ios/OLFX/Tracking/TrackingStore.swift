@@ -7,7 +7,6 @@ import CoreMotion
 
 enum HandEngine: String, CaseIterable, Identifiable {
     case appleVision = "Apple Vision"
-    case mediaPipe = "MediaPipe"
     var id: String { rawValue }
 }
 
