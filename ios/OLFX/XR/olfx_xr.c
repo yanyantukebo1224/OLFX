@@ -86,6 +86,7 @@ void olfx_xr_publish_hand_at(int hand, int active, const float *joints, int64_t 
 			g_hand_sample_time[hand] = 0; g_hand_published_time[hand] = 0;
 		}
 	} else {
+		g_hand[hand].active = 0;
 		g_hand_sample_time[hand] = 0;
 		g_hand_published_time[hand] = 0;
 	}
