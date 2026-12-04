@@ -179,6 +179,12 @@ static int eval_action(const action_t *a, XrPath sub, float *x, float *y)
 	return any;
 }
 
+static int action_known(const action_t *a)
+{
+	for (int i = 0; i < g_action_count; ++i) if (g_actions[i] == a) return 1;
+	return 0;
+}
+
 static int action_side_index(XrPath sub)
 {
 	const char *p = sub ? olfx_path_str(sub) : "";
@@ -187,21 +193,24 @@ static int action_side_index(XrPath sub)
 OLFX_FN(xrGetActionStateBoolean)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateBoolean *st)
 {
 	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
-	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_BOOLEAN_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
+	if (a->type != XR_ACTION_TYPE_BOOLEAN_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
 	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState = a->sync_value[side][0] > 0.5f ? XR_TRUE : XR_FALSE;
 	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
 OLFX_FN(xrGetActionStateFloat)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateFloat *st)
 {
 	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
-	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
+	if (a->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
 	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState = a->sync_value[side][0];
 	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
 OLFX_FN(xrGetActionStateVector2f)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateVector2f *st)
 {
 	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
-	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
+	if (a->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
 	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState.x = a->sync_value[side][0]; st->currentState.y = a->sync_value[side][1];
 	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
@@ -215,16 +224,21 @@ static int hand_of(const action_t *a, XrPath sub, int *is_aim)
 }
 OLFX_FN(xrGetActionStatePose)(XrSession s, const XrActionStateGetInfo *gi, XrActionStatePose *st)
 {
-	(void)s; int aim; int hand = hand_of((action_t *)gi->action, gi->subactionPath, &aim);
+	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
+	if (a->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	int aim; int hand = hand_of(a, gi->subactionPath, &aim);
 	olfx_hand h; olfx_get_hand(hand, &h); olfx_pad pad; olfx_get_pad(&pad);
 	st->isActive = (h.active || pad.v[24 + hand] > 0.5f) ? XR_TRUE : XR_FALSE; return XR_SUCCESS;
 }
 OLFX_FN(xrCreateActionSpace)(XrSession s, const XrActionSpaceCreateInfo *ci, XrSpace *out)
 {
 	if (s != (XrSession)&g_sess || !ci || !out || ci->type != XR_TYPE_ACTION_SPACE_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)ci->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
+	if (a->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
 	olfx_space *sp = calloc(1, sizeof *sp); if (!sp) return XR_ERROR_OUT_OF_MEMORY;
 	sp->is_action = 1; sp->offset = ci->poseInActionSpace; sp->magic = OLFX_SPACE_MAGIC; sp->session = s;
-	sp->hand = hand_of((action_t *)ci->action, ci->subactionPath, &sp->is_aim); *out = (XrSpace)sp; return XR_SUCCESS;
+	sp->hand = hand_of(a, ci->subactionPath, &sp->is_aim); *out = (XrSpace)sp; return XR_SUCCESS;
 }
 
 const olfx_entry olfx_input_table[] = {
