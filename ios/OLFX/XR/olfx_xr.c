@@ -231,13 +231,16 @@ XrResult olfx_string_to_path(const char *s, XrPath *p)
 const char *olfx_path_str(XrPath p) { return (p >= 1 && (int)p <= g_npaths) ? g_paths[p - 1] : ""; }
 
 // ---------- OpenXR functions ----------
-static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough" };
+static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_FB_hand_tracking_aim", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough" };
 #define NEXT_EXT ((uint32_t)(sizeof k_ext / sizeof k_ext[0]))
 
 OLFX_FN(xrEnumerateInstanceExtensionProperties)(const char *layer, uint32_t cap, uint32_t *count, XrExtensionProperties *p)
 {
 	(void)layer; *count = NEXT_EXT; if (cap == 0) return XR_SUCCESS; if (cap < NEXT_EXT) return XR_ERROR_SIZE_INSUFFICIENT;
-	for (uint32_t i = 0; i < NEXT_EXT; i++) { snprintf(p[i].extensionName, sizeof p[i].extensionName, "%s", k_ext[i]); p[i].extensionVersion = 1; }
+	for (uint32_t i = 0; i < NEXT_EXT; i++) {
+		snprintf(p[i].extensionName, sizeof p[i].extensionName, "%s", k_ext[i]);
+		p[i].extensionVersion = strcmp(k_ext[i], XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME) == 0 ? XR_FB_hand_tracking_aim_SPEC_VERSION : 1;
+	}
 	return XR_SUCCESS;
 }
 OLFX_FN(xrCreateInstance)(const XrInstanceCreateInfo *ci, XrInstance *out)
@@ -398,11 +401,14 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		return XR_ERROR_VALIDATION_FAILURE;
 	if (li->time <= 0) return XR_ERROR_TIME_INVALID;
 	XrHandJointVelocitiesEXT *velocities = NULL;
+	XrHandTrackingAimStateFB *aim_state = NULL;
 	for (XrBaseOutStructure *n = (XrBaseOutStructure *)out->next; n; n = n->next) {
 		if (n->type == XR_TYPE_HAND_JOINT_VELOCITIES_EXT) {
 			velocities = (XrHandJointVelocitiesEXT *)n;
 			if (velocities->jointCount != XR_HAND_JOINT_COUNT_EXT || !velocities->jointVelocities)
 				return XR_ERROR_VALIDATION_FAILURE;
+		} else if (n->type == XR_TYPE_HAND_TRACKING_AIM_STATE_FB) {
+			aim_state = (XrHandTrackingAimStateFB *)n;
 		}
 	}
 	olfx_hand hs; olfx_get_hand(h->hand, &hs);
@@ -423,6 +429,12 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 			out->jointLocations[i].pose.orientation.w = 1.0f;
 			if (velocities) memset(&velocities->jointVelocities[i], 0, sizeof(velocities->jointVelocities[i]));
 		}
+		if (aim_state) {
+			memset(&aim_state->status, 0, sizeof aim_state->status);
+			memset(&aim_state->aimPose, 0, sizeof aim_state->aimPose); aim_state->aimPose.orientation.w = 1.0f;
+			aim_state->pinchStrengthIndex = aim_state->pinchStrengthMiddle = 0.0f;
+			aim_state->pinchStrengthRing = aim_state->pinchStrengthLittle = 0.0f;
+		}
 		return XR_SUCCESS;
 	}
 	olfx_mat4 base_inv = olfx_m_inv(olfx_space_world((olfx_space *)li->baseSpace, NULL));
@@ -433,6 +445,26 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		out->jointLocations[i].locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
 		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
 		if (velocities) memset(&velocities->jointVelocities[i], 0, sizeof(velocities->jointVelocities[i]));
+	}
+	if (aim_state) {
+		// Meta's aim extension is a separate signal from the raw 26-joint skeleton.
+		// Use the index fingertip pose as the pointing ray and expose pinch strengths for all fingers.
+		XrPosef aim_world = { { hs.j[10][3], hs.j[10][4], hs.j[10][5], hs.j[10][6] },
+		                      { hs.j[10][0], hs.j[10][1], hs.j[10][2] } };
+		olfx_m_to_pose(olfx_m_mul(base_inv, olfx_pose_to_m(&aim_world)), &aim_state->aimPose);
+		float pinch[4]; const int tips[4] = { 10, 15, 20, 25 };
+		for (int k = 0; k < 4; ++k) {
+			float dx = hs.j[5][0] - hs.j[tips[k]][0], dy = hs.j[5][1] - hs.j[tips[k]][1], dz = hs.j[5][2] - hs.j[tips[k]][2];
+			float d = sqrtf(dx*dx + dy*dy + dz*dz);
+			pinch[k] = fminf(1.0f, fmaxf(0.0f, 1.0f - (d - 0.012f) / 0.035f));
+		}
+		aim_state->status = XR_HAND_TRACKING_AIM_COMPUTED_BIT_FB | XR_HAND_TRACKING_AIM_VALID_BIT_FB;
+		if (pinch[0] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB;
+		if (pinch[1] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB;
+		if (pinch[2] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB;
+		if (pinch[3] > 0.8f) aim_state->status |= XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB;
+		aim_state->pinchStrengthIndex = pinch[0]; aim_state->pinchStrengthMiddle = pinch[1];
+		aim_state->pinchStrengthRing = pinch[2]; aim_state->pinchStrengthLittle = pinch[3];
 	}
 	return XR_SUCCESS;
 }
