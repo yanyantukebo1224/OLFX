@@ -213,10 +213,15 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 		}
 		return olfx_m_mul(rot, olfx_pose_to_m(&s->offset));
 	}
-	// Grip uses the palm frame; aim uses the index fingertip frame so UI rays follow the pointing finger.
-	int joint = s->is_aim ? 10 : 0;
+	// Pose kinds: grip=0 (palm), aim=1 (index tip), pinch=2 (thumb/index midpoint), poke=3 (index tip).
+	int joint = (s->pose_kind == 1 || s->pose_kind == 3) ? 10 : 0;
 	XrPosef p = { { h.j[joint][3], h.j[joint][4], h.j[joint][5], h.j[joint][6] },
 	              { h.j[joint][0], h.j[joint][1], h.j[joint][2] } };
+	if (s->pose_kind == 2) {
+		p.position.x = (h.j[5][0] + h.j[10][0]) * 0.5f;
+		p.position.y = (h.j[5][1] + h.j[10][1]) * 0.5f;
+		p.position.z = (h.j[5][2] + h.j[10][2]) * 0.5f;
+	}
 	return olfx_m_mul(olfx_pose_to_m(&p), olfx_pose_to_m(&s->offset));
 }
 
@@ -232,7 +237,7 @@ XrResult olfx_string_to_path(const char *s, XrPath *p)
 const char *olfx_path_str(XrPath p) { return (p >= 1 && (int)p <= g_npaths) ? g_paths[p - 1] : ""; }
 
 // ---------- OpenXR functions ----------
-static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_FB_hand_tracking_aim", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough", "XR_KHR_loader_init" };
+static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_FB_hand_tracking_aim", "XR_EXT_hand_interaction", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough", "XR_KHR_loader_init" };
 #define NEXT_EXT ((uint32_t)(sizeof k_ext / sizeof k_ext[0]))
 static uint8_t g_enabled_ext[NEXT_EXT];
 static int g_inst_alive;
@@ -283,7 +288,8 @@ OLFX_FN(xrEnumerateInstanceExtensionProperties)(const char *layer, uint32_t cap,
 	for (uint32_t i = 0; i < NEXT_EXT; i++) {
 		if (p[i].type != XR_TYPE_EXTENSION_PROPERTIES) return XR_ERROR_VALIDATION_FAILURE;
 		snprintf(p[i].extensionName, sizeof p[i].extensionName, "%s", k_ext[i]);
-		p[i].extensionVersion = strcmp(k_ext[i], XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME) == 0 ? XR_FB_hand_tracking_aim_SPEC_VERSION : 1;
+		p[i].extensionVersion = strcmp(k_ext[i], XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME) == 0 ? XR_FB_hand_tracking_aim_SPEC_VERSION :
+		                       strcmp(k_ext[i], "XR_EXT_hand_interaction") == 0 ? 2 : 1;
 		p[i].next = NULL;
 	}
 	return XR_SUCCESS;
