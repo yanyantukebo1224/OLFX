@@ -87,10 +87,10 @@ static XrResult fill_string(const char *s, uint32_t cap, uint32_t *count, char *
 #define INST_EXTS "VK_KHR_surface VK_EXT_metal_surface"
 #define DEV_EXTS "VK_KHR_swapchain"
 
-OLFX_FN(xrGetVulkanInstanceExtensionsKHR)(XrInstance i, XrSystemId s, uint32_t cap, uint32_t *count, char *buf) { (void)i; (void)s; return fill_string(INST_EXTS, cap, count, buf); }
-OLFX_FN(xrGetVulkanDeviceExtensionsKHR)(XrInstance i, XrSystemId s, uint32_t cap, uint32_t *count, char *buf) { (void)i; (void)s; return fill_string(DEV_EXTS, cap, count, buf); }
+OLFX_FN(xrGetVulkanInstanceExtensionsKHR)(XrInstance i, XrSystemId s, uint32_t cap, uint32_t *count, char *buf) { if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)i; (void)s; return fill_string(INST_EXTS, cap, count, buf); }
+OLFX_FN(xrGetVulkanDeviceExtensionsKHR)(XrInstance i, XrSystemId s, uint32_t cap, uint32_t *count, char *buf) { if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)i; (void)s; return fill_string(DEV_EXTS, cap, count, buf); }
 OLFX_FN(xrGetVulkanGraphicsRequirementsKHR)(XrInstance i, XrSystemId s, XrGraphicsRequirementsVulkanKHR *r)
-{ (void)i; (void)s; r->minApiVersionSupported = XR_MAKE_VERSION(1, 0, 0); r->maxApiVersionSupported = XR_MAKE_VERSION(1, 3, 0); return XR_SUCCESS; }
+{ if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable") && !olfx_xr_extension_enabled("XR_KHR_vulkan_enable2")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!r) return XR_ERROR_VALIDATION_FAILURE; (void)i; (void)s; r->minApiVersionSupported = XR_MAKE_VERSION(1, 0, 0); r->maxApiVersionSupported = XR_MAKE_VERSION(1, 3, 0); return XR_SUCCESS; }
 
 static VkPhysicalDevice first_physical(VkInstance inst)
 {
@@ -99,13 +99,15 @@ static VkPhysicalDevice first_physical(VkInstance inst)
 	uint32_t n = 1; VkPhysicalDevice pd = VK_NULL_HANDLE; if (en) en(inst, &n, &pd); return pd;
 }
 OLFX_FN(xrGetVulkanGraphicsDeviceKHR)(XrInstance i, XrSystemId s, VkInstance vi, VkPhysicalDevice *out)
-{ (void)i; (void)s; *out = first_physical(vi); return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE; }
+{ if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!out) return XR_ERROR_VALIDATION_FAILURE; (void)i; (void)s; *out = first_physical(vi); return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE; }
 OLFX_FN(xrGetVulkanGraphicsDevice2KHR)(XrInstance i, const XrVulkanGraphicsDeviceGetInfoKHR *gi, VkPhysicalDevice *out)
-{ (void)i; *out = first_physical(gi->vulkanInstance); return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE; }
+{ if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable2")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!gi || !out) return XR_ERROR_VALIDATION_FAILURE; (void)i; *out = first_physical(gi->vulkanInstance); return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE; }
 
 // enable2: the runtime creates the instance/device, adding what it needs.
 OLFX_FN(xrCreateVulkanInstanceKHR)(XrInstance i, const XrVulkanInstanceCreateInfoKHR *ci, VkInstance *out, VkResult *vr)
 {
+	if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable2")) return XR_ERROR_FUNCTION_UNSUPPORTED;
+	if (!ci || !out) return XR_ERROR_VALIDATION_FAILURE;
 	(void)i; load_gipa(); g_game_gipa = ci->pfnGetInstanceProcAddr;
 	VkInstanceCreateInfo c = *ci->vulkanCreateInfo;
 	const char **ext = calloc(c.enabledExtensionCount + 2, sizeof(char *)); uint32_t n = 0; int surf = 0, metal = 0;
@@ -121,6 +123,8 @@ OLFX_FN(xrCreateVulkanInstanceKHR)(XrInstance i, const XrVulkanInstanceCreateInf
 }
 OLFX_FN(xrCreateVulkanDeviceKHR)(XrInstance i, const XrVulkanDeviceCreateInfoKHR *ci, VkDevice *out, VkResult *vr)
 {
+	if (!olfx_xr_extension_enabled("XR_KHR_vulkan_enable2")) return XR_ERROR_FUNCTION_UNSUPPORTED;
+	if (!ci || !out) return XR_ERROR_VALIDATION_FAILURE;
 	(void)i; load_gipa(); VkDeviceCreateInfo c = *ci->vulkanCreateInfo;
 	const char **ext = calloc(c.enabledExtensionCount + 1, sizeof(char *)); uint32_t n = 0; int sw = 0;
 	for (uint32_t k = 0; k < c.enabledExtensionCount; k++) { ext[n++] = c.ppEnabledExtensionNames[k]; if (!strcmp(ext[n-1], "VK_KHR_swapchain")) sw = 1; }
