@@ -149,7 +149,7 @@ olfx_mat4 olfx_pose_to_m(const XrPosef *p)
 
 // ---------- state ----------
 typedef struct { int dummy; } inst_t;
-typedef struct { int alive; int began; XrTime next_frame; } sess_t;
+typedef struct { int alive; int began; XrSessionState state; XrTime next_frame; } sess_t;
 typedef struct { int hand; XrSession session; uint32_t magic; } hand_t;
 #define OLFX_HAND_TRACKER_MAGIC 0x48414E44u
 static inst_t g_inst;
@@ -356,10 +356,12 @@ OLFX_FN(xrCreateSession)(XrInstance i, const XrSessionCreateInfo *ci, XrSession 
 	if (bad) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
 	memset(&g_sess, 0, sizeof g_sess);
 	g_sess.alive = 1;
+	g_sess.state = XR_SESSION_STATE_IDLE;
 	olfx_xr_input_session_reset();
 	pthread_mutex_lock(&g_ev_mu); g_nev = 0; pthread_mutex_unlock(&g_ev_mu);
 	atomic_store(&g_launch_frame, 1);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_IDLE);
+	g_sess.state = XR_SESSION_STATE_READY;
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_READY);
 	*out = (XrSession)&g_sess;
 	return XR_SUCCESS;
@@ -367,9 +369,12 @@ OLFX_FN(xrCreateSession)(XrInstance i, const XrSessionCreateInfo *ci, XrSession 
 OLFX_FN(xrDestroySession)(XrSession s)
 {
 	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
-	if (g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	/* OpenXR permits xrDestroySession in any session state. The caller must
+	 * stop all concurrent use; destroying also resets our local session state. */
 	olfx_xr_input_session_reset();
 	g_sess.alive = 0;
+	g_sess.began = 0;
+	g_sess.state = XR_SESSION_STATE_UNKNOWN;
 	g_sess.next_frame = 0;
 	atomic_store(&g_launch_frame, 0);
 	return XR_SUCCESS;
@@ -379,25 +384,30 @@ OLFX_FN(xrBeginSession)(XrSession s, const XrSessionBeginInfo *bi)
 	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
 	if (!bi || bi->type != XR_TYPE_SESSION_BEGIN_INFO) return XR_ERROR_VALIDATION_FAILURE;
 	if (bi->primaryViewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
-	if (g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	if (g_sess.began) return XR_ERROR_SESSION_RUNNING;
+	if (g_sess.state != XR_SESSION_STATE_READY) return XR_ERROR_SESSION_NOT_READY;
 	g_sess.began = 1; g_sess.next_frame = olfx_now();
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_SYNCHRONIZED);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_VISIBLE);
+	g_sess.state = XR_SESSION_STATE_FOCUSED;
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_FOCUSED);
 	return XR_SUCCESS;
 }
 OLFX_FN(xrEndSession)(XrSession s)
 {
 	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
-	if (!g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	if (!g_sess.began) return XR_ERROR_SESSION_NOT_RUNNING;
+	if (g_sess.state != XR_SESSION_STATE_STOPPING) return XR_ERROR_SESSION_NOT_STOPPING;
 	g_sess.began = 0;
+	g_sess.state = XR_SESSION_STATE_IDLE;
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_IDLE);
 	return XR_SUCCESS;
 }
 OLFX_FN(xrRequestExitSession)(XrSession s)
 {
 	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
-	if (!g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	if (!g_sess.began) return XR_ERROR_SESSION_NOT_RUNNING;
+	g_sess.state = XR_SESSION_STATE_STOPPING;
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_STOPPING);
 	return XR_SUCCESS;
 }
