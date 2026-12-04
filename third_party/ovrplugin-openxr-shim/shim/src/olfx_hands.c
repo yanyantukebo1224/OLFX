@@ -49,6 +49,7 @@ float xrr_hand_trigger(int h) { return (h >= 0 && h < 2) ? s_htrig[h] : 0.0f; }
 static int s_have_ext;
 static int s_have_aim;
 static XrHandTrackerEXT s_tracker[2];
+static int s_trackers_ready;
 static PFN_xrCreateHandTrackerEXT s_create_hand;
 static PFN_xrDestroyHandTrackerEXT s_destroy_hand;
 static PFN_xrLocateHandJointsEXT s_locate_hand;
@@ -63,6 +64,9 @@ void xrr_hands_set_extensions(int hand_tracking, int aim) {
 }
 
 int xrr_hands_init(void) {
+    s_trackers_ready = 0;
+    s_tracker[0] = XR_NULL_HANDLE;
+    s_tracker[1] = XR_NULL_HANDLE;
     if (!s_have_ext || g_xr.instance == XR_NULL_HANDLE || g_xr.session == XR_NULL_HANDLE) return 0;
     for (int h = 0; h < 2; ++h) hand_state_reset(&s_snap[h].state);
     // Extension entry points are not exported by every Android loader; resolve them through the instance.
@@ -83,9 +87,9 @@ int xrr_hands_init(void) {
             s_tracker[h] = XR_NULL_HANDLE;
         }
     }
-    int ok = s_tracker[0] != XR_NULL_HANDLE || s_tracker[1] != XR_NULL_HANDLE;
-    XRRLOG("hands: OpenXR trackers L=%d R=%d aim=%d", s_tracker[0] != 0, s_tracker[1] != 0, s_have_aim);
-    return ok;
+    s_trackers_ready = s_tracker[0] != XR_NULL_HANDLE || s_tracker[1] != XR_NULL_HANDLE;
+    XRRLOG("hands: OpenXR trackers L=%d R=%d aim=%d ready=%d", s_tracker[0] != 0, s_tracker[1] != 0, s_have_aim, s_trackers_ready);
+    return s_trackers_ready;
 }
 
 void xrr_hands_shutdown(void) {
@@ -149,6 +153,9 @@ void xrr_hands_sync(XrTime time) {
         li.baseSpace = g_xr.appSpace;
         li.time = time;
         XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT];
+        memset(joints, 0, sizeof(joints));
+        for (uint32_t j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j)
+            joints[j].pose.orientation.w = 1.0f;
         XrHandJointLocationsEXT loc = { XR_TYPE_HAND_JOINT_LOCATIONS_EXT };
         loc.jointCount = XR_HAND_JOINT_COUNT_EXT;
         loc.jointLocations = joints;
@@ -166,7 +173,8 @@ void xrr_hands_sync(XrTime time) {
                 if ((joints[i].locationFlags & (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) !=
                     (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) all_valid = 0;
             }
-            st.Status = HAND_TRACKED | INPUT_VALID;
+            /* Do not claim valid input if even one required joint is invalid. */
+            st.Status = HAND_TRACKED | (all_valid ? INPUT_VALID : 0);
             st.HandConfidence = all_valid ? CONFIDENCE_HIGH : 0;
             for (int f = 0; f < 5; f++) st.FingerConfidences[f] = st.HandConfidence;
             const XrHandJointLocationEXT *w = &joints[XR_HAND_JOINT_WRIST_EXT];
@@ -250,7 +258,8 @@ void xrr_hands_sync(XrTime time) {
 
 OVRP_EXPORT ovrpResult ovrp_GetHandTrackingEnabled(ovrpBool *enabled) {
     if (!enabled) return ovrpFailure_InvalidParameter;
-    *enabled = s_have_ext ? ovrpBool_True : ovrpBool_False;
+    /* Extension advertisement is not proof that the runtime created a usable tracker. */
+    *enabled = s_trackers_ready ? ovrpBool_True : ovrpBool_False;
     return ovrpSuccess;
 }
 
@@ -260,7 +269,7 @@ OVRP_EXPORT ovrpResult ovrp_GetHandState(ovrpStep stepId, int hand, OlfxHandStat
     (void)stepId;
     { static int n[2]; if (hand >= 0 && hand < 2 && (n[hand]++ % 90) == 0) XRRLOG("GetHandState h=%d status=%d b6=%.2f,%.2f,%.2f,%.2f", hand, s_snap[hand].state.Status, s_snap[hand].state.BoneRotations[6].x, s_snap[hand].state.BoneRotations[6].y, s_snap[hand].state.BoneRotations[6].z, s_snap[hand].state.BoneRotations[6].w); }
     if (!out || hand < 0 || hand > 1) return ovrpFailure_InvalidParameter;
-    if (!s_have_ext) return ovrpFailure_Unsupported;
+    if (!s_trackers_ready) return ovrpFailure_Unsupported;
     for (;;) {
         unsigned s1 = __atomic_load_n(&s_snap[hand].seq, __ATOMIC_ACQUIRE);
         if (s1 & 1u) continue;
