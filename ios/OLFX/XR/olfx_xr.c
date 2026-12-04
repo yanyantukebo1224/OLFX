@@ -64,13 +64,27 @@ void olfx_xr_publish_hand_at(int hand, int active, const float *joints, int64_t 
 	g_hand[hand].active = active != 0;
 	if (active && joints) {
 		memcpy(g_hand[hand].j, joints, sizeof g_hand[hand].j);
-		// The producer timestamp is captured on the ARSession callback before Vision's async work.
-		// A zero timestamp keeps compatibility with callers that only know publication time.
-		XrTime published = olfx_now();
-		XrTime sample = sample_time_ns > 0 ? (XrTime)sample_time_ns : published;
-		if (sample > published) sample = published;
-		g_hand_sample_time[hand] = sample;
-		g_hand_published_time[hand] = published;
+		int valid = 1;
+		for (int i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
+			float *j = g_hand[hand].j[i];
+			float q2 = j[3] * j[3] + j[4] * j[4] + j[5] * j[5] + j[6] * j[6];
+			if (!isfinite(j[0]) || !isfinite(j[1]) || !isfinite(j[2]) || !isfinite(q2) ||
+			    q2 < 1e-12f || !isfinite(j[7]) || j[7] < 0.0f) { valid = 0; break; }
+			// Match Android's native bridge: reject invalid joints and normalize every quaternion.
+			float inv_q = 1.0f / sqrtf(q2);
+			for (int k = 3; k <= 6; ++k) j[k] *= inv_q;
+		}
+		if (valid) {
+			// Keep camera sample time separate from publication time, as Android does.
+			XrTime published = olfx_now();
+			XrTime sample = sample_time_ns > 0 ? (XrTime)sample_time_ns : published;
+			if (sample > published) sample = published;
+			g_hand_sample_time[hand] = sample;
+			g_hand_published_time[hand] = published;
+		} else {
+			g_hand[hand].active = 0;
+			g_hand_sample_time[hand] = 0; g_hand_published_time[hand] = 0;
+		}
 	} else {
 		g_hand_sample_time[hand] = 0;
 		g_hand_published_time[hand] = 0;
