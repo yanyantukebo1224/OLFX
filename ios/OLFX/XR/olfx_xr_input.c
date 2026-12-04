@@ -174,11 +174,13 @@ static int eval_path(const char *p, float *x, float *y)
 	else if (!strncmp(p, "/user/hand/right/input/", 23)) { side = 1; rest = p + 23; }
 	else return 0;
 	olfx_pad pad; olfx_get_pad(&pad); olfx_hand h; olfx_get_hand(side, &h);
+	const int controller = pad.v[26 + side] > 0.5f;
 	float trig = fmaxf(pad.v[4 + side], hand_pinch(&h)), grip = fmaxf(pad.v[6 + side], hand_fist(&h));
 	*x = 0; *y = 0;
-	if (!strncmp(rest, "trigger", 7)) { *x = trig; if (strstr(rest, "click")) *x = trig > 0.8f; else if (strstr(rest, "touch")) *x = trig > 0.1f; return 1; }
-	if (!strncmp(rest, "squeeze", 7)) { *x = grip; if (strstr(rest, "click")) *x = grip > 0.8f; return 1; }
+	if (!strncmp(rest, "trigger", 7)) { if (!controller && !h.active) return 0; *x = trig; if (strstr(rest, "click")) *x = trig > 0.8f; else if (strstr(rest, "touch")) *x = trig > 0.1f; return 1; }
+	if (!strncmp(rest, "squeeze", 7)) { if (!controller && !h.active) return 0; *x = grip; if (strstr(rest, "click")) *x = grip > 0.8f; return 1; }
 	if (!strncmp(rest, "thumbstick", 10)) {
+		if (!controller) return 0;
 		float sx = pad.v[side * 2], sy = pad.v[side * 2 + 1];
 		if (strstr(rest, "click")) *x = pad.v[13 + side]; else if (strstr(rest, "touch")) *x = (fabsf(sx) + fabsf(sy)) > 0.05f;
 		else if (!strcmp(rest, "thumbstick/x")) *x = sx; else if (!strcmp(rest, "thumbstick/y")) *x = sy; else { *x = sx; *y = sy; }
@@ -186,7 +188,7 @@ static int eval_path(const char *p, float *x, float *y)
 	}
 	static const struct { const char *n; int side; int idx; } btn[] = { { "x/", 0, 10 }, { "y/", 0, 11 }, { "a/", 1, 8 }, { "b/", 1, 9 }, { "menu/", 0, 12 }, { "system/", 1, 12 } };
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
-		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
+		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (!controller) return 0; if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
 	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return h.active || pad.v[24 + side] > 0.5f;
 	if (!strncmp(rest, "pinch_ext/pose", 14) || !strncmp(rest, "poke_ext/pose", 13)) return h.active;
 	if (!strncmp(rest, "pinch_ext/value", 15)) { *x = hand_pinch(&h); return h.active; }
@@ -195,7 +197,7 @@ static int eval_path(const char *p, float *x, float *y)
 	if (!strncmp(rest, "aim_activate_ext/ready_ext", 26)) { *x = h.active ? 1.0f : 0.0f; return h.active; }
 	if (!strncmp(rest, "grasp_ext/value", 15)) { *x = hand_fist(&h); return h.active; }
 	if (!strncmp(rest, "grasp_ext/ready_ext", 19)) { *x = h.active ? 1.0f : 0.0f; return h.active; }
-	if (!strncmp(rest, "thumbrest/touch", 15)) return 1;
+	if (!strncmp(rest, "thumbrest/touch", 15)) return controller;
 	return 0;        // Unknown paths must not make an action appear active.
 }
 
@@ -266,9 +268,10 @@ OLFX_FN(xrGetActionStatePose)(XrSession s, const XrActionStateGetInfo *gi, XrAct
 	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
 	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
 	if (a->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
-	int pose_kind; int hand = hand_of(a, gi->subactionPath, &pose_kind);
-	olfx_hand h; olfx_get_hand(hand, &h); olfx_pad pad; olfx_get_pad(&pad);
-	st->isActive = (h.active || pad.v[24 + hand] > 0.5f) ? XR_TRUE : XR_FALSE; return XR_SUCCESS;
+	int pose_kind; (void)hand_of(a, gi->subactionPath, &pose_kind);
+	int side = action_side_index(gi->subactionPath);
+	st->isActive = a->sync_active[side] ? XR_TRUE : XR_FALSE;
+	return XR_SUCCESS;
 }
 OLFX_FN(xrCreateActionSpace)(XrSession s, const XrActionSpaceCreateInfo *ci, XrSpace *out)
 {
