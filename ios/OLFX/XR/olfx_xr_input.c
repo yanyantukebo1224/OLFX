@@ -12,21 +12,49 @@
 
 typedef struct { char name[64]; } aset_t;
 typedef struct {
-	char name[64]; XrActionType type; int nsub; XrPath sub[4];
-	char binds[32][96]; int nbind; int last_bool; XrTime last_change;
+	char name[64]; XrActionType type; aset_t *set; int nsub; XrPath sub[4];
+	char binds[32][96]; int nbind;
+	float sync_value[3][2]; XrBool32 sync_active[3], sync_changed[3]; XrTime sync_last_change[3];
 } action_t;
+static action_t *g_actions[256];
+static int g_action_count;
+static aset_t *g_attached_sets[32];
+static int g_attached_count;
+static int eval_action(const action_t *a, XrPath sub, float *x, float *y);
 
 OLFX_FN(xrCreateActionSet)(XrInstance i, const XrActionSetCreateInfo *ci, XrActionSet *out)
-{ (void)i; aset_t *s = calloc(1, sizeof *s); snprintf(s->name, sizeof s->name, "%s", ci->actionSetName); *out = (XrActionSet)s; return XR_SUCCESS; }
-OLFX_FN(xrDestroyActionSet)(XrActionSet s) { free(s); return XR_SUCCESS; }
+{
+	(void)i; if (!ci || !out || ci->type != XR_TYPE_ACTION_SET_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	aset_t *s = calloc(1, sizeof *s); if (!s) return XR_ERROR_OUT_OF_MEMORY;
+	snprintf(s->name, sizeof s->name, "%s", ci->actionSetName); *out = (XrActionSet)s; return XR_SUCCESS;
+}
+OLFX_FN(xrDestroyActionSet)(XrActionSet set)
+{
+	if (!set) return XR_ERROR_HANDLE_INVALID;
+	aset_t *s = (aset_t *)set;
+	for (int i = 0; i < g_attached_count; ++i) if (g_attached_sets[i] == s) {
+		memmove(&g_attached_sets[i], &g_attached_sets[i + 1], (g_attached_count - i - 1) * sizeof(g_attached_sets[0])); --g_attached_count; break;
+	}
+	free(s); return XR_SUCCESS;
+}
 OLFX_FN(xrCreateAction)(XrActionSet set, const XrActionCreateInfo *ci, XrAction *out)
 {
-	(void)set; action_t *a = calloc(1, sizeof *a); snprintf(a->name, sizeof a->name, "%s", ci->actionName); a->type = ci->actionType;
+	if (!set || !ci || !out || ci->type != XR_TYPE_ACTION_CREATE_INFO || g_action_count >= 256) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = calloc(1, sizeof *a); if (!a) return XR_ERROR_OUT_OF_MEMORY;
+	a->set = (aset_t *)set; snprintf(a->name, sizeof a->name, "%s", ci->actionName); a->type = ci->actionType;
 	a->nsub = ci->countSubactionPaths > 4 ? 4 : (int)ci->countSubactionPaths;
 	for (int k = 0; k < a->nsub; k++) a->sub[k] = ci->subactionPaths[k];
-	*out = (XrAction)a; return XR_SUCCESS;
+	g_actions[g_action_count++] = a; *out = (XrAction)a; return XR_SUCCESS;
 }
-OLFX_FN(xrDestroyAction)(XrAction a) { free(a); return XR_SUCCESS; }
+OLFX_FN(xrDestroyAction)(XrAction action)
+{
+	if (!action) return XR_ERROR_HANDLE_INVALID;
+	action_t *a = (action_t *)action;
+	for (int i = 0; i < g_action_count; ++i) if (g_actions[i] == a) {
+		memmove(&g_actions[i], &g_actions[i + 1], (g_action_count - i - 1) * sizeof(g_actions[0])); --g_action_count; break;
+	}
+	free(a); return XR_SUCCESS;
+}
 OLFX_FN(xrSuggestInteractionProfileBindings)(XrInstance i, const XrInteractionProfileSuggestedBinding *sb)
 {
 	(void)i; OLFX_LOG("suggest bindings for %s (%u)", olfx_path_str(sb->interactionProfile), sb->countSuggestedBindings);
@@ -38,12 +66,52 @@ OLFX_FN(xrSuggestInteractionProfileBindings)(XrInstance i, const XrInteractionPr
 	return XR_SUCCESS;
 }
 OLFX_FN(xrAttachSessionActionSets)(XrSession s, const XrSessionActionSetsAttachInfo *ai)
-{ (void)s; (void)ai; olfx_push_event(XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED, 0); return XR_SUCCESS; }
+{
+	if (s != (XrSession)&g_sess || !ai || ai->type != XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO ||
+	    (ai->countActionSets && !ai->actionSets) || ai->countActionSets > 32) return XR_ERROR_VALIDATION_FAILURE;
+	if (g_attached_count) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+	for (uint32_t i = 0; i < ai->countActionSets; ++i) g_attached_sets[g_attached_count++] = (aset_t *)ai->actionSets[i];
+	olfx_push_event(XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED, 0); return XR_SUCCESS;
+}
 OLFX_FN(xrGetCurrentInteractionProfile)(XrSession s, XrPath top, XrInteractionProfileState *st)
 { (void)s; (void)top; return olfx_string_to_path("/interaction_profiles/oculus/touch_controller", &st->interactionProfile); }
-OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si) { (void)s; (void)si; olfx_trace("xrSyncActions"); return XR_SUCCESS; }
+OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si)
+{
+	if (s != (XrSession)&g_sess || !si || si->type != XR_TYPE_ACTIONS_SYNC_INFO ||
+	    (si->countActiveActionSets && !si->activeActionSets)) return XR_ERROR_VALIDATION_FAILURE;
+	for (uint32_t i = 0; i < si->countActiveActionSets; ++i) {
+		int attached = 0; for (int j = 0; j < g_attached_count; ++j) if (g_attached_sets[j] == (aset_t *)si->activeActionSets[i].actionSet) attached = 1;
+		if (!attached) return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+	}
+	XrTime now = olfx_now();
+	for (int i = 0; i < g_action_count; ++i) {
+		action_t *a = g_actions[i]; int enabled = 0;
+		for (uint32_t j = 0; j < si->countActiveActionSets; ++j) if (g_attached_sets[0] && a->set == (aset_t *)si->activeActionSets[j].actionSet) enabled = 1;
+		for (int side = 0; side < 3; ++side) {
+			float x = 0, y = 0; XrPath sub = side == 1 ? 0 : 0;
+			if (side == 1) olfx_string_to_path("/user/hand/left", &sub);
+			if (side == 2) olfx_string_to_path("/user/hand/right", &sub);
+			int active = enabled ? eval_action(a, sub, &x, &y) : 0;
+			int changed = active != (int)a->sync_active[side] || fabsf(x - a->sync_value[side][0]) > 0.0001f || fabsf(y - a->sync_value[side][1]) > 0.0001f;
+			a->sync_changed[side] = active ? (changed ? XR_TRUE : XR_FALSE) : XR_FALSE;
+			if (changed) a->sync_last_change[side] = now;
+			a->sync_active[side] = active ? XR_TRUE : XR_FALSE;
+			a->sync_value[side][0] = active ? x : 0; a->sync_value[side][1] = active ? y : 0;
+		}
+	}
+	olfx_trace("xrSyncActions"); return XR_SUCCESS;
+}
 OLFX_FN(xrEnumerateBoundSourcesForAction)(XrSession s, const XrBoundSourcesForActionEnumerateInfo *ei, uint32_t cap, uint32_t *count, XrPath *p)
-{ (void)s; (void)ei; (void)cap; (void)p; *count = 0; return XR_SUCCESS; }
+{
+	if (s != (XrSession)&g_sess || !ei || ei->type != XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO || !count)
+		return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)ei->action; if (!a) return XR_ERROR_HANDLE_INVALID;
+	*count = (uint32_t)a->nbind; if (!cap) return XR_SUCCESS;
+	if (cap < (uint32_t)a->nbind) return XR_ERROR_SIZE_INSUFFICIENT;
+	if (!p && a->nbind) return XR_ERROR_VALIDATION_FAILURE;
+	for (int i = 0; i < a->nbind; ++i) { XrResult r = olfx_string_to_path(a->binds[i], &p[i]); if (r != XR_SUCCESS) return r; }
+	return XR_SUCCESS;
+}
 OLFX_FN(xrApplyHapticFeedback)(XrSession s, const XrHapticActionInfo *i, const XrHapticBaseHeader *h) { (void)s; (void)i; (void)h; return XR_SUCCESS; }
 OLFX_FN(xrStopHapticFeedback)(XrSession s, const XrHapticActionInfo *i) { (void)s; (void)i; return XR_SUCCESS; }
 
@@ -102,24 +170,31 @@ static int eval_action(const action_t *a, XrPath sub, float *x, float *y)
 	return any;
 }
 
+static int action_side_index(XrPath sub)
+{
+	const char *p = sub ? olfx_path_str(sub) : "";
+	if (strstr(p, "/left")) return 1; if (strstr(p, "/right")) return 2; return 0;
+}
 OLFX_FN(xrGetActionStateBoolean)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateBoolean *st)
 {
-	(void)s; action_t *a = (action_t *)gi->action; float x, y; int any = eval_action(a, gi->subactionPath, &x, &y);
-	int v = x > 0.5f; XrTime now = olfx_now();
-	st->isActive = any ? XR_TRUE : XR_FALSE; st->currentState = v ? XR_TRUE : XR_FALSE;
-	st->changedSinceLastSync = (v != a->last_bool) ? XR_TRUE : XR_FALSE;
-	if (v != a->last_bool) { a->last_bool = v; a->last_change = now; }
-	st->lastChangeTime = a->last_change; return XR_SUCCESS;
+	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_BOOLEAN_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState = a->sync_value[side][0] > 0.5f ? XR_TRUE : XR_FALSE;
+	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
 OLFX_FN(xrGetActionStateFloat)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateFloat *st)
 {
-	(void)s; float x, y; int any = eval_action((action_t *)gi->action, gi->subactionPath, &x, &y);
-	st->isActive = any ? XR_TRUE : XR_FALSE; st->currentState = x; st->changedSinceLastSync = XR_FALSE; st->lastChangeTime = olfx_now(); return XR_SUCCESS;
+	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState = a->sync_value[side][0];
+	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
 OLFX_FN(xrGetActionStateVector2f)(XrSession s, const XrActionStateGetInfo *gi, XrActionStateVector2f *st)
 {
-	(void)s; float x, y; int any = eval_action((action_t *)gi->action, gi->subactionPath, &x, &y);
-	st->isActive = any ? XR_TRUE : XR_FALSE; st->currentState.x = x; st->currentState.y = y; st->changedSinceLastSync = XR_FALSE; st->lastChangeTime = olfx_now(); return XR_SUCCESS;
+	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	action_t *a = (action_t *)gi->action; if (!a || a->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState.x = a->sync_value[side][0]; st->currentState.y = a->sync_value[side][1];
+	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
 static int hand_of(const action_t *a, XrPath sub, int *is_aim)
 {
