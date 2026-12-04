@@ -608,7 +608,11 @@ static XrResult XRAPI_CALL olfx_xrGetInstanceProcAddr(XrInstance i, const char *
 	PFN_xrVoidFunction f = find_fn(name);
 	if (f) {
 		const char *required = extension_for_function(name);
-		if (required && !extension_enabled(required)) return XR_ERROR_FUNCTION_UNSUPPORTED;
+		/* XR_KHR_loader_init is queried before xrCreateInstance; unlike ordinary
+		 * runtime extensions, the loader initialization entry point is discoverable
+		 * with XR_NULL_HANDLE before the instance extension list exists. */
+		if (required && i && !extension_enabled(required)) return XR_ERROR_FUNCTION_UNSUPPORTED;
+		if (required && !i && strcmp(name, "xrInitializeLoaderKHR") != 0) return XR_ERROR_FUNCTION_UNSUPPORTED;
 		if (i || !strcmp(name, "xrInitializeLoaderKHR") ||
 		    !strcmp(name, "xrEnumerateInstanceExtensionProperties") ||
 		    !strcmp(name, "xrEnumerateApiLayerProperties") || !strcmp(name, "xrCreateInstance")) {
