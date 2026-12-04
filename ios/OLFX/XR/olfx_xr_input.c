@@ -97,9 +97,10 @@ OLFX_FN(xrGetCurrentInteractionProfile)(XrSession s, XrPath top, XrInteractionPr
 	olfx_hand h; olfx_get_hand(hand, &h);
 	olfx_pad pad; olfx_get_pad(&pad);
 	const char *profile = "/interaction_profiles/oculus/touch_controller";
-	if (h.active && olfx_xr_extension_enabled("XR_EXT_hand_interaction"))
+	if (olfx_xr_extension_enabled("XR_EXT_hand_interaction") &&
+	    (h.active || pad.v[26 + hand] > 0.5f))
 		profile = "/interaction_profiles/ext/hand_interaction_ext";
-	else if (pad.v[24 + hand] <= 0.5f)
+	else if (pad.v[24 + hand] <= 0.5f && pad.v[26 + hand] <= 0.5f)
 		profile = NULL;
 	st->interactionProfile = XR_NULL_PATH;
 	return profile ? olfx_string_to_path(profile, &st->interactionProfile) : XR_SUCCESS;
@@ -190,13 +191,29 @@ static int eval_path(const char *p, float *x, float *y)
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
 		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (!controller) return 0; if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
 	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return h.active || pad.v[24 + side] > 0.5f;
-	if (!strncmp(rest, "pinch_ext/pose", 14) || !strncmp(rest, "poke_ext/pose", 13)) return h.active;
-	if (!strncmp(rest, "pinch_ext/value", 15)) { *x = hand_pinch(&h); return h.active; }
-	if (!strncmp(rest, "pinch_ext/ready_ext", 19)) { *x = h.active ? 1.0f : 0.0f; return h.active; }
-	if (!strncmp(rest, "aim_activate_ext/value", 22)) { *x = hand_pinch(&h); return h.active; }
-	if (!strncmp(rest, "aim_activate_ext/ready_ext", 26)) { *x = h.active ? 1.0f : 0.0f; return h.active; }
-	if (!strncmp(rest, "grasp_ext/value", 15)) { *x = hand_fist(&h); return h.active; }
-	if (!strncmp(rest, "grasp_ext/ready_ext", 19)) { *x = h.active ? 1.0f : 0.0f; return h.active; }
+	if (!strncmp(rest, "pinch_ext/pose", 14) || !strncmp(rest, "poke_ext/pose", 13))
+		return h.active || (controller && pad.v[24 + side] > 0.5f);
+	if (!strncmp(rest, "pinch_ext/value", 15)) {
+		if (!h.active && !controller) return 0;
+		*x = h.active ? hand_pinch(&h) : pad.v[4 + side]; return 1;
+	}
+	if (!strncmp(rest, "pinch_ext/ready_ext", 19)) {
+		*x = (h.active || controller) ? 1.0f : 0.0f; return h.active || controller;
+	}
+	if (!strncmp(rest, "aim_activate_ext/value", 22)) {
+		if (!h.active && !controller) return 0;
+		*x = h.active ? hand_pinch(&h) : pad.v[4 + side]; return 1;
+	}
+	if (!strncmp(rest, "aim_activate_ext/ready_ext", 26)) {
+		*x = (h.active || controller) ? 1.0f : 0.0f; return h.active || controller;
+	}
+	if (!strncmp(rest, "grasp_ext/value", 15)) {
+		if (!h.active && !controller) return 0;
+		*x = h.active ? hand_fist(&h) : pad.v[6 + side]; return 1;
+	}
+	if (!strncmp(rest, "grasp_ext/ready_ext", 19)) {
+		*x = (h.active || controller) ? 1.0f : 0.0f; return h.active || controller;
+	}
 	if (!strncmp(rest, "thumbrest/touch", 15)) return controller;
 	return 0;        // Unknown paths must not make an action appear active.
 }
