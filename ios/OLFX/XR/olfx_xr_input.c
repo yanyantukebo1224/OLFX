@@ -22,6 +22,17 @@ static aset_t *g_attached_sets[32];
 static int g_attached_count;
 static int eval_action(const action_t *a, XrPath sub, float *x, float *y);
 
+void olfx_xr_input_session_reset(void)
+{
+	g_attached_count = 0;
+	for (int i = 0; i < g_action_count; ++i) {
+		memset(g_actions[i]->sync_value, 0, sizeof g_actions[i]->sync_value);
+		memset(g_actions[i]->sync_active, 0, sizeof g_actions[i]->sync_active);
+		memset(g_actions[i]->sync_changed, 0, sizeof g_actions[i]->sync_changed);
+		memset(g_actions[i]->sync_last_change, 0, sizeof g_actions[i]->sync_last_change);
+	}
+}
+
 OLFX_FN(xrCreateActionSet)(XrInstance i, const XrActionSetCreateInfo *ci, XrActionSet *out)
 {
 	(void)i; if (!ci || !out || ci->type != XR_TYPE_ACTION_SET_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
