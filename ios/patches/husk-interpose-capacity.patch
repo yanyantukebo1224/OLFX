@@ -1,7 +1,7 @@
 diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-next/husk-tl-ld.c
 --- a/src/translation-layer-next/husk-tl-ld.c
 +++ b/src/translation-layer-next/husk-tl-ld.c
-@@ -540,9 +540,22 @@
+@@ -538,9 +538,22 @@
  /* Symbol lookup the way a library sees it: its own scope, then the system. */
  /* Functions a driver puts in front of whatever the libraries define: an import of one of these names is bound to the replacement, which can still call the original. */
 -#define MAX_INTERPOSE 8
