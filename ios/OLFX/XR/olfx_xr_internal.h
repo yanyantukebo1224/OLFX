@@ -62,7 +62,8 @@ void olfx_vk_end_frame(const XrFrameEndInfo *ei);
 olfx_vk_chain *olfx_gfx_chain_of(XrSwapchain sc, int *acquired_index);   // olfx_xr_gfx.c
 
 // graphics (olfx_xr_gfx.c)
-int olfx_gfx_session_ok(const XrSessionCreateInfo *ci);                     // 0 = ok
+int olfx_gfx_session_ok(const XrSessionCreateInfo *ci);
+int olfx_xr_extension_enabled(const char *name);                     // 0 = ok
 void olfx_stereo_frame_presented(void);
 void olfx_gfx_end_frame(const XrFrameEndInfo *ei);
 void olfx_xr_input_session_reset(void);
