@@ -27,7 +27,7 @@ typedef struct { float j[XR_HAND_JOINT_COUNT_EXT][8]; int active; } olfx_hand;  
 void olfx_get_hand(int hand, olfx_hand *out);
 float olfx_xr_hand_pinch(const olfx_hand *hand, int fingertip_joint);
 // v[0..14]: lx ly rx ry lTrig rTrig lGrip rGrip A B X Y menu lClick rClick; v[16..19]/v[20..23]: left/right controller orientation (x y z w, relative
-// to the user's heading, from the Joy-Con gyro); v[24]/v[25]: that pose is valid.
+// to the user's heading, from the Joy-Con gyro); v[24]/v[25]: pose valid; v[26]/v[27]: left/right controller connected.
 typedef struct { float v[32]; } olfx_pad;
 void olfx_get_pad(olfx_pad *out);
 
