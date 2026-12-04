@@ -32,6 +32,7 @@ OLFX_FN(xrDestroyActionSet)(XrActionSet set)
 {
 	if (!set) return XR_ERROR_HANDLE_INVALID;
 	aset_t *s = (aset_t *)set;
+	for (int i = 0; i < g_action_count; ++i) if (g_actions[i]->set == s) return XR_ERROR_CALL_ORDER_INVALID;
 	for (int i = 0; i < g_attached_count; ++i) if (g_attached_sets[i] == s) {
 		memmove(&g_attached_sets[i], &g_attached_sets[i + 1], (g_attached_count - i - 1) * sizeof(g_attached_sets[0])); --g_attached_count; break;
 	}
@@ -41,18 +42,20 @@ OLFX_FN(xrCreateAction)(XrActionSet set, const XrActionCreateInfo *ci, XrAction 
 {
 	if (!set || !ci || !out || ci->type != XR_TYPE_ACTION_CREATE_INFO || g_action_count >= 256) return XR_ERROR_VALIDATION_FAILURE;
 	action_t *a = calloc(1, sizeof *a); if (!a) return XR_ERROR_OUT_OF_MEMORY;
+	if (ci->countSubactionPaths > 4 || (ci->countSubactionPaths && !ci->subactionPaths)) { free(a); return XR_ERROR_VALIDATION_FAILURE; }
 	a->set = (aset_t *)set; snprintf(a->name, sizeof a->name, "%s", ci->actionName); a->type = ci->actionType;
-	a->nsub = ci->countSubactionPaths > 4 ? 4 : (int)ci->countSubactionPaths;
+	a->nsub = (int)ci->countSubactionPaths;
 	for (int k = 0; k < a->nsub; k++) a->sub[k] = ci->subactionPaths[k];
 	g_actions[g_action_count++] = a; *out = (XrAction)a; return XR_SUCCESS;
 }
 OLFX_FN(xrDestroyAction)(XrAction action)
 {
 	if (!action) return XR_ERROR_HANDLE_INVALID;
-	action_t *a = (action_t *)action;
+	action_t *a = (action_t *)action; int found = 0;
 	for (int i = 0; i < g_action_count; ++i) if (g_actions[i] == a) {
-		memmove(&g_actions[i], &g_actions[i + 1], (g_action_count - i - 1) * sizeof(g_actions[0])); --g_action_count; break;
+		memmove(&g_actions[i], &g_actions[i + 1], (g_action_count - i - 1) * sizeof(g_actions[0])); --g_action_count; found = 1; break;
 	}
+	if (!found) return XR_ERROR_HANDLE_INVALID;
 	free(a); return XR_SUCCESS;
 }
 OLFX_FN(xrSuggestInteractionProfileBindings)(XrInstance i, const XrInteractionProfileSuggestedBinding *sb)
@@ -86,9 +89,9 @@ OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si)
 	XrTime now = olfx_now();
 	for (int i = 0; i < g_action_count; ++i) {
 		action_t *a = g_actions[i]; int enabled = 0;
-		for (uint32_t j = 0; j < si->countActiveActionSets; ++j) if (g_attached_sets[0] && a->set == (aset_t *)si->activeActionSets[j].actionSet) enabled = 1;
+		for (uint32_t j = 0; j < si->countActiveActionSets; ++j) if (a->set == (aset_t *)si->activeActionSets[j].actionSet) enabled = 1;
 		for (int side = 0; side < 3; ++side) {
-			float x = 0, y = 0; XrPath sub = side == 1 ? 0 : 0;
+			float x = 0, y = 0; XrPath sub = 0;
 			if (side == 1) olfx_string_to_path("/user/hand/left", &sub);
 			if (side == 2) olfx_string_to_path("/user/hand/right", &sub);
 			int active = enabled ? eval_action(a, sub, &x, &y) : 0;
@@ -154,7 +157,8 @@ static int eval_path(const char *p, float *x, float *y)
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
 		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
 	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return 1;
-	return 1;        // thumbrest, etc: recognised, always zero
+	if (!strncmp(rest, "thumbrest/touch", 15)) return 1;
+	return 0;        // Unknown paths must not make an action appear active.
 }
 
 // Combines all bindings of an action, restricted to one hand when subaction is given.
