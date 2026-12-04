@@ -1,5 +1,7 @@
 name: iOS app
 on:
+  push:
+    branches: [feat/ios-openxr-parity]
   pull_request:
     branches: [main]
   workflow_dispatch:
