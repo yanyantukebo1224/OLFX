@@ -248,6 +248,11 @@ static int extension_enabled(const char *name)
 	int i = extension_index(name);
 	return i >= 0 && g_enabled_ext[i];
 }
+
+int olfx_xr_extension_enabled(const char *name)
+{
+	return g_inst_alive && extension_enabled(name);
+}
 static const char *extension_for_function(const char *name)
 {
 	if (!name) return NULL;
@@ -496,6 +501,7 @@ OLFX_FN(xrLocateViews)(XrSession s, const XrViewLocateInfo *li, XrViewState *vs,
 }
 OLFX_FN(xrCreateHandTrackerEXT)(XrSession s, const XrHandTrackerCreateInfoEXT *ci, XrHandTrackerEXT *out)
 {
+	if (!olfx_xr_extension_enabled("XR_EXT_hand_tracking")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	if (!s || s != (XrSession)&g_sess || !ci || !out || ci->type != XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT)
 		return XR_ERROR_VALIDATION_FAILURE;
 	if (ci->hand != XR_HAND_LEFT_EXT && ci->hand != XR_HAND_RIGHT_EXT)
@@ -512,6 +518,7 @@ OLFX_FN(xrCreateHandTrackerEXT)(XrSession s, const XrHandTrackerCreateInfoEXT *c
 }
 OLFX_FN(xrDestroyHandTrackerEXT)(XrHandTrackerEXT ht)
 {
+	if (!olfx_xr_extension_enabled("XR_EXT_hand_tracking")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	if (!ht) return XR_ERROR_HANDLE_INVALID;
 	hand_t *h = (hand_t *)ht;
 	if (h->magic != OLFX_HAND_TRACKER_MAGIC) return XR_ERROR_HANDLE_INVALID;
@@ -519,6 +526,7 @@ OLFX_FN(xrDestroyHandTrackerEXT)(XrHandTrackerEXT ht)
 }
 OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfoEXT *li, XrHandJointLocationsEXT *out)
 {
+	if (!olfx_xr_extension_enabled("XR_EXT_hand_tracking")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	if (!ht || !li || !out || li->type != XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT || out->type != XR_TYPE_HAND_JOINT_LOCATIONS_EXT)
 		return XR_ERROR_VALIDATION_FAILURE;
 	hand_t *h = (hand_t *)ht;
@@ -532,6 +540,8 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 	XrHandJointVelocitiesEXT *velocities = NULL;
 	XrHandTrackingAimStateFB *aim_state = NULL;
 	for (XrBaseOutStructure *n = (XrBaseOutStructure *)out->next; n; n = n->next) {
+		if (n->type == XR_TYPE_HAND_TRACKING_AIM_STATE_FB && !extension_enabled("XR_FB_hand_tracking_aim"))
+			return XR_ERROR_VALIDATION_FAILURE;
 		if (n->type == XR_TYPE_HAND_JOINT_VELOCITIES_EXT) {
 			velocities = (XrHandJointVelocitiesEXT *)n;
 			if (velocities->jointCount != XR_HAND_JOINT_COUNT_EXT || !velocities->jointVelocities)
@@ -598,13 +608,13 @@ OLFX_FN(xrResultToString)(XrInstance i, XrResult r, char buf[XR_MAX_RESULT_STRIN
 OLFX_FN(xrStructureTypeToString)(XrInstance i, XrStructureType t, char buf[XR_MAX_STRUCTURE_NAME_SIZE]) { (void)i; snprintf(buf, XR_MAX_STRUCTURE_NAME_SIZE, "XR_TYPE_%d", (int)t); return XR_SUCCESS; }
 OLFX_FN(xrGetInputSourceLocalizedName)(XrSession s, const XrInputSourceLocalizedNameGetInfo *gi, uint32_t cap, uint32_t *count, char *buf)
 { (void)s; (void)gi; *count = 1; if (cap == 0) return XR_SUCCESS; if (cap < 1) return XR_ERROR_SIZE_INSUFFICIENT; buf[0] = 0; return XR_SUCCESS; }
-OLFX_FN(xrSetAndroidApplicationThreadKHR)(XrSession s, int type, uint32_t tid) { (void)s; (void)type; (void)tid; return XR_SUCCESS; }
-OLFX_FN(xrPerfSettingsSetPerformanceLevelEXT)(XrSession s, int domain, int level) { (void)s; (void)domain; (void)level; return XR_SUCCESS; }
+OLFX_FN(xrSetAndroidApplicationThreadKHR)(XrSession s, int type, uint32_t tid) { if (!olfx_xr_extension_enabled("XR_KHR_android_thread_settings")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)s; (void)type; (void)tid; return XR_SUCCESS; }
+OLFX_FN(xrPerfSettingsSetPerformanceLevelEXT)(XrSession s, int domain, int level) { if (!olfx_xr_extension_enabled("XR_EXT_performance_settings")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)s; (void)domain; (void)level; return XR_SUCCESS; }
 OLFX_FN(xrInitializeLoaderKHR)(const void *info) { (void)info; return XR_SUCCESS; }
 OLFX_FN(xrConvertTimespecTimeToTimeKHR)(XrInstance i, const struct timespec *ts, XrTime *t)
-{ (void)i; *t = (XrTime)ts->tv_sec * 1000000000LL + ts->tv_nsec; return XR_SUCCESS; }      // CLOCK_MONOTONIC, same as olfx_now
+{ if (!olfx_xr_extension_enabled("XR_KHR_convert_timespec_time")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!ts || !t) return XR_ERROR_VALIDATION_FAILURE; (void)i; *t = (XrTime)ts->tv_sec * 1000000000LL + ts->tv_nsec; return XR_SUCCESS; }      // CLOCK_MONOTONIC, same as olfx_now
 OLFX_FN(xrConvertTimeToTimespecTimeKHR)(XrInstance i, XrTime t, struct timespec *ts)
-{ (void)i; ts->tv_sec = t / 1000000000LL; ts->tv_nsec = t % 1000000000LL; return XR_SUCCESS; }
+{ if (!olfx_xr_extension_enabled("XR_KHR_convert_timespec_time")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!ts || t < 0) return XR_ERROR_VALIDATION_FAILURE; (void)i; ts->tv_sec = t / 1000000000LL; ts->tv_nsec = t % 1000000000LL; return XR_SUCCESS; }
 OLFX_FN(xrStringToPath)(XrInstance i, const char *s, XrPath *p)
 {
 	(void)i; size_t n = s ? strlen(s) : 0;
