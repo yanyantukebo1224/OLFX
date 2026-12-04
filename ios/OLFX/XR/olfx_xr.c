@@ -360,22 +360,32 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		return XR_ERROR_HANDLE_INVALID;
 	if (!li->baseSpace || out->jointCount != XR_HAND_JOINT_COUNT_EXT || !out->jointLocations)
 		return XR_ERROR_VALIDATION_FAILURE;
+	XrHandJointVelocitiesEXT *velocities = NULL;
+	for (XrBaseOutStructure *n = (XrBaseOutStructure *)out->next; n; n = n->next) {
+		if (n->type == XR_TYPE_HAND_JOINT_VELOCITIES_EXT) {
+			velocities = (XrHandJointVelocitiesEXT *)n;
+			if (velocities->jointCount != XR_HAND_JOINT_COUNT_EXT || !velocities->jointVelocities)
+				return XR_ERROR_VALIDATION_FAILURE;
+		}
+	}
 	olfx_hand hs; olfx_get_hand(h->hand, &hs);
 	out->isActive = hs.active ? XR_TRUE : XR_FALSE;
 	if (!hs.active) {
-		for (uint32_t i = 0; i < out->jointCount && i < XR_HAND_JOINT_COUNT_EXT; ++i) {
+		for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
 			memset(&out->jointLocations[i], 0, sizeof(out->jointLocations[i]));
 			out->jointLocations[i].pose.orientation.w = 1.0f;
+			if (velocities) memset(&velocities->jointVelocities[i], 0, sizeof(velocities->jointVelocities[i]));
 		}
 		return XR_SUCCESS;
 	}
 	olfx_mat4 base_inv = olfx_m_inv(olfx_space_world((olfx_space *)li->baseSpace, NULL));
-	for (uint32_t i = 0; i < out->jointCount && i < XR_HAND_JOINT_COUNT_EXT; i++) {
+	for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; i++) {
 		XrPosef w = { { hs.j[i][3], hs.j[i][4], hs.j[i][5], hs.j[i][6] }, { hs.j[i][0], hs.j[i][1], hs.j[i][2] } };
 		olfx_m_to_pose(olfx_m_mul(base_inv, olfx_pose_to_m(&w)), &out->jointLocations[i].pose);
 		out->jointLocations[i].radius = hs.j[i][7];
 		out->jointLocations[i].locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
 		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+		if (velocities) memset(&velocities->jointVelocities[i], 0, sizeof(velocities->jointVelocities[i]));
 	}
 	return XR_SUCCESS;
 }
