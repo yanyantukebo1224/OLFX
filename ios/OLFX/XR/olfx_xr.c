@@ -376,6 +376,7 @@ OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfo
 		return XR_ERROR_HANDLE_INVALID;
 	if (!li->baseSpace || out->jointCount != XR_HAND_JOINT_COUNT_EXT || !out->jointLocations)
 		return XR_ERROR_VALIDATION_FAILURE;
+	if (li->time <= 0) return XR_ERROR_TIME_INVALID;
 	XrHandJointVelocitiesEXT *velocities = NULL;
 	for (XrBaseOutStructure *n = (XrBaseOutStructure *)out->next; n; n = n->next) {
 		if (n->type == XR_TYPE_HAND_JOINT_VELOCITIES_EXT) {
