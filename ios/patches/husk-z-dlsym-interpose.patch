@@ -1,7 +1,7 @@
 diff --git a/src/translation-layer-next/husk-tl-ld.h b/src/translation-layer-next/husk-tl-ld.h
 --- a/src/translation-layer-next/husk-tl-ld.h
 +++ b/src/translation-layer-next/husk-tl-ld.h
-@@ -50,3 +50,4 @@
+@@ -50,6 +50,7 @@
  /* Bind every later import of `name` to `fn` instead of the library that defines it (the original is still reachable with tl_ld_sym). Call before the libraries load. */
  void tl_ld_interpose(const char *name, void *fn);
 +void *tl_ld_interpose_find(const char *name);
@@ -9,7 +9,7 @@ diff --git a/src/translation-layer-next/husk-tl-ld.h b/src/translation-layer-nex
 diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-next/husk-tl-ld.c
 --- a/src/translation-layer-next/husk-tl-ld.c
 +++ b/src/translation-layer-next/husk-tl-ld.c
-@@ -557,3 +557,10 @@
+@@ -553,6 +553,14 @@
      snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name);
      g_interpose[g_ninterpose++].fn = fn;
  }
@@ -20,30 +20,22 @@ diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-nex
 +        if (!strcmp(g_interpose[i].name, name)) return g_interpose[i].fn;
 +    return NULL;
 +}
-@@ -625,7 +632,17 @@
-     const elf_sym *s = lib_find(lib, name);
--    if (s) { if (found_in) *found_in = lib; return sym_value(lib, s); }
-+    if (s) {
-+        void *replacement = tl_ld_interpose_find(name);
-+        if (replacement) { if (found_in) *found_in = lib; return replacement; }
-+        if (found_in) *found_in = lib;
-+        return sym_value(lib, s);
-+    }
-     build_scope(lib);
-     for (int i = 0; i < lib->ndeps; i++) {
-         s = lib_find(lib->deps[i], name);
--        if (s) { if (found_in) *found_in = lib->deps[i]; return sym_value(lib->deps[i], s); }
-+        if (s) {
-+            void *replacement = tl_ld_interpose_find(name);
-+            if (replacement) { if (found_in) *found_in = lib->deps[i]; return replacement; }
-+            if (found_in) *found_in = lib->deps[i];
-+            return sym_value(lib->deps[i], s);
-+        }
-     }
+ 
+ /*
+  * The C++ runtime's exception machinery. Geometry Dash carries its own copy and exports it; Geode and its mods are built
+@@ -601,6 +609,8 @@
+ void *tl_ld_sym_deep(tl_lib *lib, const char *name, tl_lib **found_in)
+ {
+     if (!lib) return NULL;
++    void *replacement = tl_ld_interpose_find(name);
++    if (replacement) { if (found_in) *found_in = lib; return replacement; }
+     if (lib->arm32) {
+         void *p = tl_a32_sym(lib, name);
+         if (p) { if (found_in) *found_in = lib; return p; }
 diff --git a/src/translation-layer-next/husk-tl-bionic.c b/src/translation-layer-next/husk-tl-bionic.c
 --- a/src/translation-layer-next/husk-tl-bionic.c
 +++ b/src/translation-layer-next/husk-tl-bionic.c
-@@ -738,4 +738,5 @@
+@@ -738,7 +738,8 @@
      } else if (handle == NULL) {
 -        r = tl_ld_sym(NULL, name);
 +        r = tl_ld_interpose_find(name);
