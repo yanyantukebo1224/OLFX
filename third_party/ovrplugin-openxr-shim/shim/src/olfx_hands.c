@@ -311,6 +311,33 @@ typedef struct {
 } OlfxHandSkeletonPrefix;
 _Static_assert(sizeof(OlfxSkeletonBone) == 36, "OVR bone ABI mismatch");
 
+typedef struct {
+    int16_t BoneIndex;
+    int16_t _padding;
+    ovrpVector3f Points[2];
+    float Radius;
+} OlfxBoneCapsule;
+typedef struct {
+    int32_t Type;
+    uint32_t NumBones;
+    uint32_t NumBoneCapsules;
+    OlfxSkeletonBone Bones[24];
+    OlfxBoneCapsule BoneCapsules[19];
+} OlfxLegacySkeleton;
+_Static_assert(sizeof(OlfxBoneCapsule) == 32, "OVR BoneCapsule ABI mismatch");
+_Static_assert(sizeof(OlfxLegacySkeleton) == 1484, "OVR Skeleton ABI mismatch");
+
+/* OVRPlugin v1.44+ calls GetSkeleton for the legacy fixed-array ABI. The
+ * newer GetSkeleton2 prefix is byte-compatible for Type/counts/Bones; legacy
+ * clients append 19 fixed BoneCapsule slots after those 24 bones. */
+OVRP_EXPORT ovrpResult ovrp_GetSkeleton(int type, void *out)
+{
+    if (!out || type < 0 || type > 1) return ovrpFailure_InvalidParameter;
+    OlfxLegacySkeleton *s = (OlfxLegacySkeleton *)out;
+    memset(s, 0, sizeof(*s));
+    return ovrp_GetSkeleton2(type, out);
+}
+
 OVRP_EXPORT ovrpResult ovrp_GetSkeleton2(int type, void *out) {
     static int seen;
     if (!__atomic_exchange_n(&seen, 1, __ATOMIC_RELAXED)) XRRLOG("OLFX: game requested hand skeleton");
