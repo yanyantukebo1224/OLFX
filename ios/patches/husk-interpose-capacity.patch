@@ -1,0 +1,29 @@
+diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-next/husk-tl-ld.c
+--- a/src/translation-layer-next/husk-tl-ld.c
++++ b/src/translation-layer-next/husk-tl-ld.c
+@@ -540,11 +540,20 @@
+ /* Symbol lookup the way a library sees it: its own scope, then the system. */
+ /* Functions a driver puts in front of whatever the libraries define: an import of one of these names is bound to the replacement, which can still call the original. */
+-#define MAX_INTERPOSE 8
+-static struct { char name[48]; void *fn; } g_interpose[MAX_INTERPOSE];
++#define MAX_INTERPOSE 2048
++static struct { char name[96]; void *fn; } g_interpose[MAX_INTERPOSE];
+ static int g_ninterpose;
+ void tl_ld_interpose(const char *name, void *fn)
+ {
+-    if (g_ninterpose < MAX_INTERPOSE) { snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name); g_interpose[g_ninterpose++].fn = fn; }
++    if (!name || !fn) return;
++    /* Re-registering a symbol replaces its target instead of consuming another slot. */
++    for (int i = 0; i < g_ninterpose; i++) {
++        if (!strcmp(g_interpose[i].name, name)) {
++            g_interpose[i].fn = fn;
++            return;
++        }
++    }
++    if (g_ninterpose >= MAX_INTERPOSE) {
++        tl_log_line("ld: interpose table full (%d), dropping %s", MAX_INTERPOSE, name);
++        return;
++    }
++    snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name);
++    g_interpose[g_ninterpose++].fn = fn;
+ }
