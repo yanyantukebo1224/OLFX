@@ -149,7 +149,7 @@ olfx_mat4 olfx_pose_to_m(const XrPosef *p)
 
 // ---------- state ----------
 typedef struct { int dummy; } inst_t;
-typedef struct { int began; XrTime next_frame; } sess_t;
+typedef struct { int alive; int began; XrTime next_frame; } sess_t;
 typedef struct { int hand; XrSession session; uint32_t magic; } hand_t;
 #define OLFX_HAND_TRACKER_MAGIC 0x48414E44u
 static inst_t g_inst;
@@ -305,6 +305,7 @@ OLFX_FN(xrCreateInstance)(const XrInstanceCreateInfo *ci, XrInstance *out)
 OLFX_FN(xrDestroyInstance)(XrInstance i)
 {
 	if (!g_inst_alive || i != (XrInstance)&g_inst) return XR_ERROR_HANDLE_INVALID;
+	if (g_sess.alive) return XR_ERROR_CALL_ORDER_INVALID;
 	g_inst_alive = 0;
 	memset(g_enabled_ext, 0, sizeof g_enabled_ext);
 	return XR_SUCCESS;
@@ -341,27 +342,60 @@ OLFX_FN(xrEnumerateEnvironmentBlendModes)(XrInstance i, XrSystemId id, XrViewCon
 { (void)i; (void)id; (void)vt; *count = 2; if (cap == 0) return XR_SUCCESS; if (cap < 2) return XR_ERROR_SIZE_INSUFFICIENT; m[0] = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; m[1] = XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND; return XR_SUCCESS; }
 OLFX_FN(xrCreateSession)(XrInstance i, const XrSessionCreateInfo *ci, XrSession *out)
 {
-	(void)i; olfx_trace("xrCreateSession");
+	olfx_trace("xrCreateSession");
+	if (!g_inst_alive || i != (XrInstance)&g_inst) return XR_ERROR_HANDLE_INVALID;
+	if (!ci || !out || ci->type != XR_TYPE_SESSION_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	if (g_sess.alive) return XR_ERROR_LIMIT_REACHED;
 	if (ci->systemId != 1) return XR_ERROR_SYSTEM_INVALID;
-	atomic_store(&g_launch_frame, 1);
 	int bad = olfx_gfx_session_ok(ci);
 	if (bad) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
-	memset(&g_sess, 0, sizeof g_sess); g_nev = 0;
+	memset(&g_sess, 0, sizeof g_sess);
+	g_sess.alive = 1;
+	olfx_xr_input_session_reset();
+	pthread_mutex_lock(&g_ev_mu); g_nev = 0; pthread_mutex_unlock(&g_ev_mu);
+	atomic_store(&g_launch_frame, 1);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_IDLE);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_READY);
-	*out = (XrSession)&g_sess; return XR_SUCCESS;
+	*out = (XrSession)&g_sess;
+	return XR_SUCCESS;
 }
-OLFX_FN(xrDestroySession)(XrSession s) { (void)s; return XR_SUCCESS; }
+OLFX_FN(xrDestroySession)(XrSession s)
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	olfx_xr_input_session_reset();
+	g_sess.alive = 0;
+	g_sess.next_frame = 0;
+	atomic_store(&g_launch_frame, 0);
+	return XR_SUCCESS;
+}
 OLFX_FN(xrBeginSession)(XrSession s, const XrSessionBeginInfo *bi)
 {
-	(void)bi; ((sess_t *)s)->began = 1; ((sess_t *)s)->next_frame = olfx_now();
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!bi || bi->type != XR_TYPE_SESSION_BEGIN_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	if (bi->primaryViewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+	if (g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	g_sess.began = 1; g_sess.next_frame = olfx_now();
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_SYNCHRONIZED);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_VISIBLE);
 	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_FOCUSED);
 	return XR_SUCCESS;
 }
-OLFX_FN(xrEndSession)(XrSession s) { ((sess_t *)s)->began = 0; olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_IDLE); return XR_SUCCESS; }
-OLFX_FN(xrRequestExitSession)(XrSession s) { (void)s; olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_STOPPING); return XR_SUCCESS; }
+OLFX_FN(xrEndSession)(XrSession s)
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	g_sess.began = 0;
+	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_IDLE);
+	return XR_SUCCESS;
+}
+OLFX_FN(xrRequestExitSession)(XrSession s)
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!g_sess.began) return XR_ERROR_CALL_ORDER_INVALID;
+	olfx_push_event(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, XR_SESSION_STATE_STOPPING);
+	return XR_SUCCESS;
+}
 OLFX_FN(xrPollEvent)(XrInstance i, XrEventDataBuffer *eb)
 {
 	(void)i; pthread_mutex_lock(&g_ev_mu);
@@ -421,13 +455,33 @@ OLFX_FN(xrLocateSpace)(XrSpace space, XrSpace base, XrTime t, XrSpaceLocation *l
 }
 OLFX_FN(xrWaitFrame)(XrSession s, const XrFrameWaitInfo *wi, XrFrameState *fs)
 {
-	(void)wi; olfx_trace("xrWaitFrame"); sess_t *ss = (sess_t *)s; XrTime now = olfx_now();
+	olfx_trace("xrWaitFrame");
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!g_sess.began) return XR_ERROR_SESSION_NOT_RUNNING;
+	if (!wi || wi->type != XR_TYPE_FRAME_WAIT_INFO || !fs || fs->type != XR_TYPE_FRAME_STATE) return XR_ERROR_VALIDATION_FAILURE;
+	sess_t *ss = (sess_t *)s; XrTime now = olfx_now();
 	if (ss->next_frame > now) usleep((useconds_t)((ss->next_frame - now) / 1000)); else ss->next_frame = now;
 	ss->next_frame += FRAME_NS;
-	fs->predictedDisplayTime = ss->next_frame; fs->predictedDisplayPeriod = FRAME_NS; fs->shouldRender = XR_TRUE; return XR_SUCCESS;
+	fs->predictedDisplayTime = ss->next_frame; fs->predictedDisplayPeriod = FRAME_NS; fs->shouldRender = XR_TRUE;
+	return XR_SUCCESS;
 }
-OLFX_FN(xrBeginFrame)(XrSession s, const XrFrameBeginInfo *bi) { (void)s; (void)bi; olfx_trace("xrBeginFrame"); return XR_SUCCESS; }
-OLFX_FN(xrEndFrame)(XrSession s, const XrFrameEndInfo *ei) { (void)s; olfx_trace("xrEndFrame"); olfx_gfx_end_frame(ei); return XR_SUCCESS; }
+OLFX_FN(xrBeginFrame)(XrSession s, const XrFrameBeginInfo *bi)
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!g_sess.began) return XR_ERROR_SESSION_NOT_RUNNING;
+	if (!bi || bi->type != XR_TYPE_FRAME_BEGIN_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	olfx_trace("xrBeginFrame");
+	return XR_SUCCESS;
+}
+OLFX_FN(xrEndFrame)(XrSession s, const XrFrameEndInfo *ei)
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!g_sess.began) return XR_ERROR_SESSION_NOT_RUNNING;
+	if (!ei || ei->type != XR_TYPE_FRAME_END_INFO || (ei->layerCount && !ei->layers)) return XR_ERROR_VALIDATION_FAILURE;
+	olfx_trace("xrEndFrame");
+	olfx_gfx_end_frame(ei);
+	return XR_SUCCESS;
+}
 OLFX_FN(xrLocateViews)(XrSession s, const XrViewLocateInfo *li, XrViewState *vs, uint32_t cap, uint32_t *count, XrView *v)
 {
 	(void)s; olfx_trace("xrLocateViews"); *count = 2; if (cap == 0) return XR_SUCCESS; if (cap < 2) return XR_ERROR_SIZE_INSUFFICIENT;
