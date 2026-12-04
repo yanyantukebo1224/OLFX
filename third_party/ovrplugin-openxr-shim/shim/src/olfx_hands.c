@@ -269,6 +269,9 @@ void xrr_hands_sync(XrTime time) {
 }
 
 OVRP_EXPORT ovrpResult ovrp_GetHandTrackingEnabled(ovrpBool *enabled) {
+    static int seen;
+    if (!__atomic_exchange_n(&seen, 1, __ATOMIC_RELAXED))
+        XRRLOG("GetHandTrackingEnabled ready=%d L=%d R=%d", s_trackers_ready, s_tracker[0] != XR_NULL_HANDLE, s_tracker[1] != XR_NULL_HANDLE);
     if (!enabled) return ovrpFailure_InvalidParameter;
     /* Extension advertisement is not proof that the runtime created a usable tracker. */
     *enabled = s_trackers_ready ? ovrpBool_True : ovrpBool_False;
@@ -293,7 +296,11 @@ OVRP_EXPORT ovrpResult ovrp_GetHandState(ovrpStep stepId, int hand, OlfxHandStat
 }
 
 // Older/unknown revision: do not guess a different struct layout.
-OVRP_EXPORT ovrpResult ovrp_GetHandState2(void) { return ovrpFailure_Unsupported; }
+OVRP_EXPORT ovrpResult ovrp_GetHandState2(void) {
+    static int seen;
+    if (!__atomic_exchange_n(&seen, 1, __ATOMIC_RELAXED)) XRRLOG("game requested unsupported ovrp_GetHandState2");
+    return ovrpFailure_Unsupported;
+}
 
 // OVRPlugin Skeleton2Internal begins with this stable header and at least 24 hand bones.
 // Only the hand prefix is written: newer SDKs append body bones and capsules.
@@ -334,6 +341,8 @@ OVRP_EXPORT ovrpResult ovrp_GetSkeleton2(int type, void *out);
  * clients append 19 fixed BoneCapsule slots after those 24 bones. */
 OVRP_EXPORT ovrpResult ovrp_GetSkeleton(int type, void *out)
 {
+    static int seen;
+    if (!__atomic_exchange_n(&seen, 1, __ATOMIC_RELAXED)) XRRLOG("game requested legacy ovrp_GetSkeleton type=%d", type);
     if (!out || type < 0 || type > 1) return ovrpFailure_InvalidParameter;
     OlfxLegacySkeleton *s = (OlfxLegacySkeleton *)out;
     memset(s, 0, sizeof(*s));
