@@ -232,25 +232,83 @@ XrResult olfx_string_to_path(const char *s, XrPath *p)
 const char *olfx_path_str(XrPath p) { return (p >= 1 && (int)p <= g_npaths) ? g_paths[p - 1] : ""; }
 
 // ---------- OpenXR functions ----------
-static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_FB_hand_tracking_aim", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough" };
+static const char *k_ext[] = { "XR_EXT_hand_tracking", "XR_FB_hand_tracking_aim", "XR_KHR_opengl_es_enable", "XR_KHR_vulkan_enable", "XR_KHR_vulkan_enable2", "XR_KHR_android_create_instance", "XR_KHR_convert_timespec_time", "XR_KHR_android_thread_settings", "XR_EXT_performance_settings", "XR_FB_passthrough", "XR_KHR_loader_init" };
 #define NEXT_EXT ((uint32_t)(sizeof k_ext / sizeof k_ext[0]))
+static uint8_t g_enabled_ext[NEXT_EXT];
+static int g_inst_alive;
+
+static int extension_index(const char *name)
+{
+	if (!name) return -1;
+	for (uint32_t i = 0; i < NEXT_EXT; ++i) if (strcmp(k_ext[i], name) == 0) return (int)i;
+	return -1;
+}
+static int extension_enabled(const char *name)
+{
+	int i = extension_index(name);
+	return i >= 0 && g_enabled_ext[i];
+}
+static const char *extension_for_function(const char *name)
+{
+	if (!name) return NULL;
+	if (!strcmp(name, "xrCreateHandTrackerEXT") || !strcmp(name, "xrDestroyHandTrackerEXT") || !strcmp(name, "xrLocateHandJointsEXT")) return "XR_EXT_hand_tracking";
+	if (!strcmp(name, "xrGetOpenGLESGraphicsRequirementsKHR")) return "XR_KHR_opengl_es_enable";
+	if (!strcmp(name, "xrGetVulkanInstanceExtensionsKHR") || !strcmp(name, "xrGetVulkanDeviceExtensionsKHR") ||
+	    !strcmp(name, "xrGetVulkanGraphicsRequirementsKHR") || !strcmp(name, "xrGetVulkanGraphicsDeviceKHR")) return "XR_KHR_vulkan_enable";
+	if (!strcmp(name, "xrGetVulkanGraphicsDevice2KHR") || !strcmp(name, "xrGetVulkanGraphicsRequirements2KHR") ||
+	    !strcmp(name, "xrCreateVulkanInstanceKHR") || !strcmp(name, "xrCreateVulkanDeviceKHR")) return "XR_KHR_vulkan_enable2";
+	if (!strncmp(name, "xrCreatePassthrough", 19) || !strncmp(name, "xrDestroyPassthrough", 20) ||
+	    !strncmp(name, "xrPassthrough", 13) || !strncmp(name, "xrCreateGeometryInstance", 24) ||
+	    !strncmp(name, "xrDestroyGeometryInstance", 25) || !strncmp(name, "xrGeometryInstance", 18)) return "XR_FB_passthrough";
+	if (!strcmp(name, "xrSetAndroidApplicationThreadKHR")) return "XR_KHR_android_thread_settings";
+	if (!strcmp(name, "xrPerfSettingsSetPerformanceLevelEXT")) return "XR_EXT_performance_settings";
+	if (!strcmp(name, "xrConvertTimespecTimeToTimeKHR") || !strcmp(name, "xrConvertTimeToTimespecTimeKHR")) return "XR_KHR_convert_timespec_time";
+	if (!strcmp(name, "xrInitializeLoaderKHR")) return "XR_KHR_loader_init";
+	return NULL;
+}
 
 OLFX_FN(xrEnumerateInstanceExtensionProperties)(const char *layer, uint32_t cap, uint32_t *count, XrExtensionProperties *p)
 {
-	(void)layer; *count = NEXT_EXT; if (cap == 0) return XR_SUCCESS; if (cap < NEXT_EXT) return XR_ERROR_SIZE_INSUFFICIENT;
+	if (!count) return XR_ERROR_VALIDATION_FAILURE;
+	if (layer) return XR_ERROR_API_LAYER_NOT_PRESENT;
+	*count = NEXT_EXT;
+	if (cap == 0) return XR_SUCCESS;
+	if (!p) return XR_ERROR_VALIDATION_FAILURE;
+	if (cap < NEXT_EXT) return XR_ERROR_SIZE_INSUFFICIENT;
 	for (uint32_t i = 0; i < NEXT_EXT; i++) {
+		if (p[i].type != XR_TYPE_EXTENSION_PROPERTIES) return XR_ERROR_VALIDATION_FAILURE;
 		snprintf(p[i].extensionName, sizeof p[i].extensionName, "%s", k_ext[i]);
 		p[i].extensionVersion = strcmp(k_ext[i], XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME) == 0 ? XR_FB_hand_tracking_aim_SPEC_VERSION : 1;
+		p[i].next = NULL;
 	}
 	return XR_SUCCESS;
 }
 OLFX_FN(xrCreateInstance)(const XrInstanceCreateInfo *ci, XrInstance *out)
 {
+	if (!ci || !out || ci->type != XR_TYPE_INSTANCE_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	if (ci->enabledExtensionCount && !ci->enabledExtensionNames) return XR_ERROR_VALIDATION_FAILURE;
+	if (ci->enabledApiLayerCount) return XR_ERROR_API_LAYER_NOT_PRESENT;
+	if (g_inst_alive) return XR_ERROR_LIMIT_REACHED;
+	memset(g_enabled_ext, 0, sizeof g_enabled_ext);
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; ++i) {
+		const char *name = ci->enabledExtensionNames[i];
+		int index = extension_index(name);
+		if (index < 0) return XR_ERROR_EXTENSION_NOT_PRESENT;
+		if (g_enabled_ext[index]) return XR_ERROR_VALIDATION_FAILURE;
+		g_enabled_ext[index] = 1;
+	}
 	OLFX_LOG("xrCreateInstance app=%s engine=%s", ci->applicationInfo.applicationName, ci->applicationInfo.engineName);
-	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) OLFX_LOG("  ext requested: %s", ci->enabledExtensionNames[i]);
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) OLFX_LOG("  ext enabled: %s", ci->enabledExtensionNames[i]);
+	g_inst_alive = 1;
 	*out = (XrInstance)&g_inst; return XR_SUCCESS;
 }
-OLFX_FN(xrDestroyInstance)(XrInstance i) { (void)i; return XR_SUCCESS; }
+OLFX_FN(xrDestroyInstance)(XrInstance i)
+{
+	if (!g_inst_alive || i != (XrInstance)&g_inst) return XR_ERROR_HANDLE_INVALID;
+	g_inst_alive = 0;
+	memset(g_enabled_ext, 0, sizeof g_enabled_ext);
+	return XR_SUCCESS;
+}
 OLFX_FN(xrGetInstanceProperties)(XrInstance i, XrInstanceProperties *p)
 { (void)i; p->runtimeVersion = XR_MAKE_VERSION(0, 2, 0); snprintf(p->runtimeName, sizeof p->runtimeName, "OLFX iOS"); return XR_SUCCESS; }
 OLFX_FN(xrGetSystem)(XrInstance i, const XrSystemGetInfo *gi, XrSystemId *id)
@@ -532,14 +590,36 @@ static PFN_xrVoidFunction find_fn(const char *name)
 }
 static XrResult XRAPI_CALL olfx_xrGetInstanceProcAddr(XrInstance i, const char *name, PFN_xrVoidFunction *fn)
 {
-	(void)i;
-	if (!strcmp(name, "xrGetInstanceProcAddr")) { *fn = (PFN_xrVoidFunction)olfx_xrGetInstanceProcAddr; return XR_SUCCESS; }
+	if (!name || !fn) return XR_ERROR_VALIDATION_FAILURE;
+	*fn = NULL;
+	if (!i) {
+		if (strcmp(name, "xrEnumerateInstanceExtensionProperties") &&
+		    strcmp(name, "xrEnumerateApiLayerProperties") &&
+		    strcmp(name, "xrCreateInstance") &&
+		    strcmp(name, "xrInitializeLoaderKHR")) return XR_ERROR_HANDLE_INVALID;
+	} else if (!g_inst_alive || i != (XrInstance)&g_inst) {
+		return XR_ERROR_HANDLE_INVALID;
+	}
+	if (!strcmp(name, "xrGetInstanceProcAddr")) {
+		if (!i) return XR_ERROR_HANDLE_INVALID;
+		*fn = (PFN_xrVoidFunction)olfx_xrGetInstanceProcAddr;
+		return XR_SUCCESS;
+	}
 	PFN_xrVoidFunction f = find_fn(name);
-	if (f) { *fn = f; return XR_SUCCESS; }
+	if (f) {
+		const char *required = extension_for_function(name);
+		if (required && !extension_enabled(required)) return XR_ERROR_FUNCTION_UNSUPPORTED;
+		if (i || !strcmp(name, "xrInitializeLoaderKHR") ||
+		    !strcmp(name, "xrEnumerateInstanceExtensionProperties") ||
+		    !strcmp(name, "xrEnumerateApiLayerProperties") || !strcmp(name, "xrCreateInstance")) {
+			*fn = f;
+			return XR_SUCCESS;
+		}
+	}
 	static char seen[64][64]; static int ns; int dup = 0;
 	for (int k = 0; k < ns; k++) if (!strcmp(seen[k], name)) dup = 1;
 	if (!dup && ns < 64) { snprintf(seen[ns++], 64, "%s", name); OLFX_LOG("unsupported (so far): %s", name); }
-	*fn = NULL; return XR_ERROR_FUNCTION_UNSUPPORTED;
+	return XR_ERROR_FUNCTION_UNSUPPORTED;
 }
 
 // Android's exported libm symbol is a function, even when the host C header supplies a macro.
