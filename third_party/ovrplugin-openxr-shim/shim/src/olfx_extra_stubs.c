@@ -74,7 +74,11 @@ OVRP_EXPORT ovrpResult ovrp_GetPassthroughPreferences(void) { return ovrpFailure
 OVRP_EXPORT ovrpResult ovrp_GetRenderModelPaths(void) { return ovrpFailure_Unsupported; }
 OVRP_EXPORT ovrpResult ovrp_GetRenderModelProperties(void) { return ovrpFailure_Unsupported; }
 OVRP_EXPORT ovrpResult ovrp_GetRenderModelProperties2(void) { return ovrpFailure_Unsupported; }
-OVRP_EXPORT ovrpResult ovrp_GetSkeleton3(void) { return ovrpFailure_Unsupported; }
+OVRP_EXPORT ovrpResult ovrp_GetSkeleton3(void) {
+    static int seen;
+    if (!__atomic_exchange_n(&seen, 1, __ATOMIC_RELAXED)) XRRLOG("game requested unsupported ovrp_GetSkeleton3");
+    return ovrpFailure_Unsupported;
+}
 OVRP_EXPORT ovrpResult ovrp_GetSpaceBoundary2D(void) { return ovrpFailure_Unsupported; }
 OVRP_EXPORT ovrpResult ovrp_GetSpaceBoundingBox2D(void) { return ovrpFailure_Unsupported; }
 OVRP_EXPORT ovrpResult ovrp_GetSpaceBoundingBox3D(void) { return ovrpFailure_Unsupported; }
