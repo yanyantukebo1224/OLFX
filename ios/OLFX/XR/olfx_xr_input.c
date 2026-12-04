@@ -190,7 +190,8 @@ static int eval_path(const char *p, float *x, float *y)
 	static const struct { const char *n; int side; int idx; } btn[] = { { "x/", 0, 10 }, { "y/", 0, 11 }, { "a/", 1, 8 }, { "b/", 1, 9 }, { "menu/", 0, 12 }, { "system/", 1, 12 } };
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
 		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (!controller) return 0; if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
-	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return h.active || pad.v[24 + side] > 0.5f;
+	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "grip_surface/pose", 17) || !strncmp(rest, "aim/pose", 8))
+		return h.active || (controller && pad.v[24 + side] > 0.5f);
 	if (!strncmp(rest, "pinch_ext/pose", 14) || !strncmp(rest, "poke_ext/pose", 13))
 		return h.active || (controller && pad.v[24 + side] > 0.5f);
 	if (!strncmp(rest, "pinch_ext/value", 15)) {
