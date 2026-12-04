@@ -24,7 +24,7 @@ struct HandViz: Identifiable {
 final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
     @AppStorage("handEngine") var engineRaw = HandEngine.appleVision.rawValue
     @AppStorage("sixDoF") var sixDoF = true { didSet { reconfigure() } }
-    @AppStorage("handsOn") var handsOn = true
+    @AppStorage("handsOn") var handsOn = true { didSet { if !handsOn { clearPublishedHands() } } }
     @AppStorage("olfx.xr") var xrInGames = true
     @AppStorage("olfx.ovrpGLES") var ovrpGLES = false      // Oculus-plugin games: try real VR through OpenGL ES (experimental)
     @AppStorage("trk.smoothing") var smoothing = 0.35 { didSet { push() } }
@@ -83,7 +83,13 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         if useLiDAR, ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { c.frameSemantics.insert(.sceneDepth) }
         return c
     }
-    private func reconfigure() { if running { session.run(configuration(), options: []) } }
+    private func reconfigure() { if running, !gamepadMode { session.run(configuration(), options: []) } }
+
+    /// Never leave a frozen skeleton in a game after tracking is disabled or the camera session is interrupted.
+    private func clearPublishedHands() {
+        XRBridge.clearHand(0); XRBridge.clearHand(1)
+        DispatchQueue.main.async { self.hands.removeAll() }
+    }
 
     func start() {
         users += 1
@@ -108,6 +114,7 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
         users = max(0, users - 1)
         guard users == 0 else { return }
         session.pause(); motion.stopDeviceMotionUpdates(); running = false
+        clearPublishedHands()
         padTimer?.invalidate(); padTimer = nil
         hands = []; preview = nil
         XRBridge.clearHand(0); XRBridge.clearHand(1)
@@ -140,8 +147,28 @@ final class TrackingStore: NSObject, ObservableObject, ARSessionDelegate {
             t.columns.0 = SIMD4(R.columns.0, 0); t.columns.1 = SIMD4(R.columns.1, 0); t.columns.2 = SIMD4(R.columns.2, 0)
             t.columns.3 = SIMD4(0, 0, 0, 1)       // XRBridge adds eye height
             self.headPose = t
-            XRBridge.publishHead(t, sixDoF: true)
+            XRBridge.publishHead(t, sixDoF: false) // gyro-only mode has orientation, not tracked translation
         }
+    }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        clearPublishedHands()
+        DispatchQueue.main.async { self.arState = "camera interrupted" }
+        HuskLog.log("tracking", "ARSession interrupted; cleared stale hand joints")
+    }
+
+    func sessionInterruptionEnded(_ session: ARSession) {
+        guard running, !gamepadMode else { return }
+        DispatchQueue.main.async { self.arState = "restarting camera tracking" }
+        session.run(configuration(), options: [.resetTracking, .removeExistingAnchors])
+        HuskLog.log("tracking", "ARSession interruption ended; tracking restarted")
+    }
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        clearPublishedHands()
+        let message = error.localizedDescription
+        DispatchQueue.main.async { self.arState = "camera error: " + message }
+        HuskLog.log("tracking", "ARSession failed: " + message)
     }
 
     func session(_ s: ARSession, didUpdate frame: ARFrame) {
