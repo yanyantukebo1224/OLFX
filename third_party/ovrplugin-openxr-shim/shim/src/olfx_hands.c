@@ -64,7 +64,11 @@ void xrr_hands_set_extensions(int hand_tracking, int aim) {
 }
 
 int xrr_hands_init(void) {
+    /* Never reuse function pointers or handles from a previous OpenXR instance. */
     s_trackers_ready = 0;
+    s_create_hand = NULL;
+    s_destroy_hand = NULL;
+    s_locate_hand = NULL;
     s_tracker[0] = XR_NULL_HANDLE;
     s_tracker[1] = XR_NULL_HANDLE;
     if (!s_have_ext || g_xr.instance == XR_NULL_HANDLE || g_xr.session == XR_NULL_HANDLE) return 0;
@@ -103,6 +107,9 @@ void xrr_hands_shutdown(void) {
         hand_state_reset(&s_snap[h].state);
         __atomic_store_n(&s_snap[h].seq, 2u, __ATOMIC_RELEASE);
     }
+    s_create_hand = NULL;
+    s_destroy_hand = NULL;
+    s_locate_hand = NULL;
 }
 
 static OlfxQuat qmul(OlfxQuat a, OlfxQuat b) {
