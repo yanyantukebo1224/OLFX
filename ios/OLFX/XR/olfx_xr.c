@@ -56,18 +56,24 @@ int olfx_loading_poses(float *head, float *hands)
 }
 
 void olfx_xr_publish_head(const float *m16) { pthread_mutex_lock(&g_mu); memcpy(g_head.m, m16, sizeof g_head.m); g_head_valid = 1; pthread_mutex_unlock(&g_mu); }
-void olfx_xr_publish_hand(int hand, int active, const float *joints)
+void olfx_xr_publish_hand_at(int hand, int active, const float *joints, int64_t sample_time_ns)
 {
 	if (hand < 0 || hand > 1) return;
 	pthread_mutex_lock(&g_mu);
 	g_hand[hand].active = active != 0;
 	if (active && joints) {
 		memcpy(g_hand[hand].j, joints, sizeof g_hand[hand].j);
-		g_hand_sample_time[hand] = olfx_now();
+		// The producer timestamp is captured on the ARSession callback before Vision's async work.
+		// A zero timestamp keeps compatibility with callers that only know publication time.
+		g_hand_sample_time[hand] = sample_time_ns > 0 ? (XrTime)sample_time_ns : olfx_now();
 	} else {
 		g_hand_sample_time[hand] = 0;
 	}
 	pthread_mutex_unlock(&g_mu);
+}
+void olfx_xr_publish_hand(int hand, int active, const float *joints)
+{
+	olfx_xr_publish_hand_at(hand, active, joints, 0);
 }
 void olfx_xr_publish_pad(const float *v32) { pthread_mutex_lock(&g_mu); memcpy(g_pad.v, v32, sizeof g_pad.v); pthread_mutex_unlock(&g_mu); }
 void olfx_get_hand(int hand, olfx_hand *out)
