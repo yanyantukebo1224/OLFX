@@ -1,0 +1,53 @@
+diff --git a/src/translation-layer-next/husk-tl-ld.h b/src/translation-layer-next/husk-tl-ld.h
+--- a/src/translation-layer-next/husk-tl-ld.h
++++ b/src/translation-layer-next/husk-tl-ld.h
+@@ -50,2 +50,3 @@
+ /* Bind every later import of `name` to `fn` instead of the library that defines it (the original is still reachable with tl_ld_sym). Call before the libraries load. */
+ void tl_ld_interpose(const char *name, void *fn);
++void *tl_ld_interpose_find(const char *name);
+ 
+diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-next/husk-tl-ld.c
+--- a/src/translation-layer-next/husk-tl-ld.c
++++ b/src/translation-layer-next/husk-tl-ld.c
+@@ -555,2 +555,9 @@
+     snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name);
+     g_interpose[g_ninterpose++].fn = fn;
+ }
++void *tl_ld_interpose_find(const char *name)
++{
++    if (!name) return NULL;
++    for (int i = 0; i < g_ninterpose; i++)
++        if (!strcmp(g_interpose[i].name, name)) return g_interpose[i].fn;
++    return NULL;
++}
+@@ -612,7 +619,17 @@
+     const elf_sym *s = lib_find(lib, name);
+-    if (s) { if (found_in) *found_in = lib; return sym_value(lib, s); }
++    if (s) {
++        void *replacement = tl_ld_interpose_find(name);
++        if (replacement) { if (found_in) *found_in = lib; return replacement; }
++        if (found_in) *found_in = lib;
++        return sym_value(lib, s);
++    }
+     build_scope(lib);
+     for (int i = 0; i < lib->ndeps; i++) {
+         s = lib_find(lib->deps[i], name);
+-        if (s) { if (found_in) *found_in = lib->deps[i]; return sym_value(lib->deps[i], s); }
++        if (s) {
++            void *replacement = tl_ld_interpose_find(name);
++            if (replacement) { if (found_in) *found_in = lib->deps[i]; return replacement; }
++            if (found_in) *found_in = lib->deps[i];
++            return sym_value(lib->deps[i], s);
++        }
+     }
+@@
+diff --git a/src/translation-layer-next/husk-tl-bionic.c b/src/translation-layer-next/husk-tl-bionic.c
+--- a/src/translation-layer-next/husk-tl-bionic.c
++++ b/src/translation-layer-next/husk-tl-bionic.c
+@@ -738,4 +738,5 @@
+     } else if (handle == NULL) {
+-        r = tl_ld_sym(NULL, name);
++        r = tl_ld_interpose_find(name);
++        if (!r) r = tl_ld_sym(NULL, name);
+         if (!r) r = tl_bionic_find(name);
+     } else if ((sysh *)handle >= g_sys_handle && (sysh *)handle < g_sys_handle + 16) {
