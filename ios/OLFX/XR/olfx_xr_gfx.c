@@ -113,7 +113,7 @@ int olfx_gfx_session_ok(const XrSessionCreateInfo *ci)
 }
 
 OLFX_FN(xrGetOpenGLESGraphicsRequirementsKHR)(XrInstance i, XrSystemId id, olfx_gfx_req_gles *r)
-{ (void)i; (void)id; r->minApiVersionSupported = XR_MAKE_VERSION(3, 0, 0); r->maxApiVersionSupported = XR_MAKE_VERSION(3, 2, 0); return XR_SUCCESS; }
+{ if (!olfx_xr_extension_enabled("XR_KHR_opengl_es_enable")) return XR_ERROR_FUNCTION_UNSUPPORTED; if (!r) return XR_ERROR_VALIDATION_FAILURE; (void)i; (void)id; r->minApiVersionSupported = XR_MAKE_VERSION(3, 0, 0); r->maxApiVersionSupported = XR_MAKE_VERSION(3, 2, 0); return XR_SUCCESS; }
 OLFX_FN(xrEnumerateSwapchainFormats)(XrSession s, uint32_t cap, uint32_t *count, int64_t *f)
 {
 	(void)s; const int64_t *fm = k_formats; uint32_t nf = NFORMATS;
