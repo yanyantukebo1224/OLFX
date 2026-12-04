@@ -25,6 +25,7 @@ olfx_mat4 olfx_pose_to_m(const XrPosef *p);
 
 typedef struct { float j[XR_HAND_JOINT_COUNT_EXT][8]; int active; } olfx_hand;   // world: px py pz qx qy qz qw radius
 void olfx_get_hand(int hand, olfx_hand *out);
+float olfx_xr_hand_pinch(const olfx_hand *hand, int fingertip_joint);
 // v[0..14]: lx ly rx ry lTrig rTrig lGrip rGrip A B X Y menu lClick rClick; v[16..19]/v[20..23]: left/right controller orientation (x y z w, relative
 // to the user's heading, from the Joy-Con gyro); v[24]/v[25]: that pose is valid.
 typedef struct { float v[32]; } olfx_pad;
