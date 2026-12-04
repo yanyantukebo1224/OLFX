@@ -96,8 +96,11 @@ enum XRBridge {
         var v = [Float](repeating: 0, count: 32)
         let now = CACurrentMediaTime(); let dt = Float(max(0.001, min(0.1, now - padLast))); padLast = now
         var seenMotionSides = Set<Int>()
+        var connectedSides = [false, false]
         for c in list {
             let s = side(of: c)
+            if let s { connectedSides[s] = true }
+            else { connectedSides[0] = true; connectedSides[1] = true }
             func m(_ i: Int, _ x: Float) { if abs(x) > abs(v[i]) { v[i] = x } }
             var stickX: Float = 0, stickY: Float = 0, trig: Float = 0, grip: Float = 0, click: Float = 0
             var a: Float = 0, b: Float = 0, x: Float = 0, y: Float = 0, menu: Float = 0
@@ -161,6 +164,8 @@ enum XRBridge {
             padRef.removeValue(forKey: side)
             padInt.removeValue(forKey: side)
         }
+        v[26] = connectedSides[0] ? 1 : 0
+        v[27] = connectedSides[1] ? 1 : 0
         PhoneLink.shared.merge(into: &v)
         v.withUnsafeBufferPointer { olfx_xr_publish_pad($0.baseAddress!) }
     }
