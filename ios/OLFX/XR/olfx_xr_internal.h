@@ -32,7 +32,8 @@ typedef struct { float v[32]; } olfx_pad;
 void olfx_get_pad(olfx_pad *out);
 
 // Reference spaces and action (hand) spaces.
-typedef struct { int is_action; XrReferenceSpaceType type; XrPosef offset; int hand; int is_aim; } olfx_space;
+typedef struct { int is_action; XrReferenceSpaceType type; XrPosef offset; int hand; int is_aim; uint32_t magic; XrSession session; } olfx_space;
+#define OLFX_SPACE_MAGIC 0x53504143u
 olfx_mat4 olfx_space_world(const olfx_space *s, int *valid);
 
 void olfx_trace(const char *name);     // logs the first calls of a function, then every 1000th
