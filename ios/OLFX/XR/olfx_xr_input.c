@@ -88,7 +88,22 @@ OLFX_FN(xrAttachSessionActionSets)(XrSession s, const XrSessionActionSetsAttachI
 	olfx_push_event(XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED, 0); return XR_SUCCESS;
 }
 OLFX_FN(xrGetCurrentInteractionProfile)(XrSession s, XrPath top, XrInteractionProfileState *st)
-{ (void)s; (void)top; return olfx_string_to_path("/interaction_profiles/oculus/touch_controller", &st->interactionProfile); }
+{
+	if (s != (XrSession)&g_sess || !g_sess.alive) return XR_ERROR_HANDLE_INVALID;
+	if (!st || st->type != XR_TYPE_INTERACTION_PROFILE_STATE) return XR_ERROR_VALIDATION_FAILURE;
+	const char *user = olfx_path_str(top);
+	int hand = !strcmp(user, "/user/hand/left") ? 0 : !strcmp(user, "/user/hand/right") ? 1 : -1;
+	if (hand < 0) return XR_ERROR_PATH_UNSUPPORTED;
+	olfx_hand h; olfx_get_hand(hand, &h);
+	olfx_pad pad; olfx_get_pad(&pad);
+	const char *profile = "/interaction_profiles/oculus/touch_controller";
+	if (h.active && olfx_xr_extension_enabled("XR_EXT_hand_interaction"))
+		profile = "/interaction_profiles/ext/hand_interaction_ext";
+	else if (pad.v[24 + hand] <= 0.5f)
+		profile = NULL;
+	st->interactionProfile = XR_NULL_PATH;
+	return profile ? olfx_string_to_path(profile, &st->interactionProfile) : XR_SUCCESS;
+}
 OLFX_FN(xrSyncActions)(XrSession s, const XrActionsSyncInfo *si)
 {
 	if (s != (XrSession)&g_sess || !si || si->type != XR_TYPE_ACTIONS_SYNC_INFO ||
