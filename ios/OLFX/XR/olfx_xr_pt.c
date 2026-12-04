@@ -48,16 +48,21 @@ static int g_pt_obj;
 
 OLFX_FN(xrCreatePassthroughFB)(XrSession s, const XrPassthroughCreateInfoFB *ci, XrPassthroughFB *out)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	(void)s; if (!ci || !out) return XR_ERROR_VALIDATION_FAILURE;
 	*out = (XrPassthroughFB)(uintptr_t)&g_pt_obj;
 	pthread_mutex_lock(&g_mu); g_started = (ci->flags & XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB) ? 1 : g_started; apply(); pthread_mutex_unlock(&g_mu);
 	OLFX_LOG("passthrough: xrCreatePassthroughFB flags=%#llx", (unsigned long long)ci->flags); return XR_SUCCESS;
 }
-OLFX_FN(xrDestroyPassthroughFB)(XrPassthroughFB p) { (void)p; pthread_mutex_lock(&g_mu); g_started = 0; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
-OLFX_FN(xrPassthroughStartFB)(XrPassthroughFB p) { (void)p; pthread_mutex_lock(&g_mu); g_started = 1; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
-OLFX_FN(xrPassthroughPauseFB)(XrPassthroughFB p) { (void)p; pthread_mutex_lock(&g_mu); g_started = 0; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
+OLFX_FN(xrDestroyPassthroughFB)(XrPassthroughFB p) {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)p; pthread_mutex_lock(&g_mu); g_started = 0; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
+OLFX_FN(xrPassthroughStartFB)(XrPassthroughFB p) {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)p; pthread_mutex_lock(&g_mu); g_started = 1; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
+OLFX_FN(xrPassthroughPauseFB)(XrPassthroughFB p) {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)p; pthread_mutex_lock(&g_mu); g_started = 0; apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
 OLFX_FN(xrCreatePassthroughLayerFB)(XrSession s, const XrPassthroughLayerCreateInfoFB *ci, XrPassthroughLayerFB *out)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	(void)s; if (!ci || !out) return XR_ERROR_VALIDATION_FAILURE;
 	if (ci->purpose == XR_PASSTHROUGH_LAYER_PURPOSE_PROJECTED_FB) return XR_ERROR_FEATURE_UNSUPPORTED;
 	pt_layer *l = calloc(1, sizeof *l); if (!l) return XR_ERROR_OUT_OF_MEMORY;
@@ -68,19 +73,24 @@ OLFX_FN(xrCreatePassthroughLayerFB)(XrSession s, const XrPassthroughLayerCreateI
 }
 OLFX_FN(xrDestroyPassthroughLayerFB)(XrPassthroughLayerFB h)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	pt_layer *l = (pt_layer *)(uintptr_t)h; if (!l) return XR_ERROR_HANDLE_INVALID;
 	pthread_mutex_lock(&g_mu); if (!l->paused) g_layers_running--; apply(); pthread_mutex_unlock(&g_mu); free(l); return XR_SUCCESS;
 }
 OLFX_FN(xrPassthroughLayerPauseFB)(XrPassthroughLayerFB h)
-{ pt_layer *l = (pt_layer *)(uintptr_t)h; if (!l) return XR_ERROR_HANDLE_INVALID; pthread_mutex_lock(&g_mu); if (!l->paused) { l->paused = 1; g_layers_running--; } apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
+{
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; pt_layer *l = (pt_layer *)(uintptr_t)h; if (!l) return XR_ERROR_HANDLE_INVALID; pthread_mutex_lock(&g_mu); if (!l->paused) { l->paused = 1; g_layers_running--; } apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
 OLFX_FN(xrPassthroughLayerResumeFB)(XrPassthroughLayerFB h)
-{ pt_layer *l = (pt_layer *)(uintptr_t)h; if (!l) return XR_ERROR_HANDLE_INVALID; pthread_mutex_lock(&g_mu); if (l->paused) { l->paused = 0; g_layers_running++; } apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
-OLFX_FN(xrPassthroughLayerSetStyleFB)(XrPassthroughLayerFB h, const XrPassthroughStyleFB *st) { (void)h; (void)st; return XR_SUCCESS; }  // opacity / edge colour: not applied yet
+{
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; pt_layer *l = (pt_layer *)(uintptr_t)h; if (!l) return XR_ERROR_HANDLE_INVALID; pthread_mutex_lock(&g_mu); if (l->paused) { l->paused = 0; g_layers_running++; } apply(); pthread_mutex_unlock(&g_mu); return XR_SUCCESS; }
+OLFX_FN(xrPassthroughLayerSetStyleFB)(XrPassthroughLayerFB h, const XrPassthroughStyleFB *st) {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED; (void)h; (void)st; return XR_SUCCESS; }  // opacity / edge colour: not applied yet
 
 // XR_FB_passthrough exposes these entry points. Projected geometry separately
 // requires XR_FB_triangle_mesh, which this runtime does not advertise.
 OLFX_FN(xrCreateGeometryInstanceFB)(XrSession s, const XrGeometryInstanceCreateInfoFB *info, XrGeometryInstanceFB *out)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	(void)s;
 	if (!info || !out) return XR_ERROR_VALIDATION_FAILURE;
 	*out = XR_NULL_HANDLE;
@@ -89,12 +99,14 @@ OLFX_FN(xrCreateGeometryInstanceFB)(XrSession s, const XrGeometryInstanceCreateI
 
 OLFX_FN(xrDestroyGeometryInstanceFB)(XrGeometryInstanceFB handle)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	(void)handle;
 	return XR_ERROR_HANDLE_INVALID;
 }
 
 OLFX_FN(xrGeometryInstanceSetTransformFB)(XrGeometryInstanceFB handle, const XrGeometryInstanceTransformFB *transform)
 {
+	if (!olfx_xr_extension_enabled("XR_FB_passthrough")) return XR_ERROR_FUNCTION_UNSUPPORTED;
 	(void)handle;
 	(void)transform;
 	return XR_ERROR_HANDLE_INVALID;
