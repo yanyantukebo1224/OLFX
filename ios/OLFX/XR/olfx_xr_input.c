@@ -127,7 +127,12 @@ static float dist(const olfx_hand *h, int a, int b)
 // Joint indices (XR_EXT_hand_tracking): palm 0, thumb tip 5, index tip 10, middle tip 15, ring tip 20, little tip 25.
 static float g_pinch_close = 0.012f, g_pinch_range = 0.035f;     // metres between thumb tip and index tip: fully pinched / fully open
 void olfx_xr_set_pinch(float close, float range) { g_pinch_close = close; g_pinch_range = range > 0.005f ? range : 0.005f; }
-static float hand_pinch(const olfx_hand *h) { return h->active ? clamp01(1.f - (dist(h, 5, 10) - g_pinch_close) / g_pinch_range) : 0; }
+float olfx_xr_hand_pinch(const olfx_hand *h, int fingertip_joint)
+{
+	if (!h || !h->active || fingertip_joint < 0 || fingertip_joint >= XR_HAND_JOINT_COUNT_EXT) return 0;
+	return clamp01(1.f - (dist(h, 5, fingertip_joint) - g_pinch_close) / g_pinch_range);
+}
+static float hand_pinch(const olfx_hand *h) { return olfx_xr_hand_pinch(h, 10); }
 static float hand_fist(const olfx_hand *h)
 {
 	if (!h->active) return 0;
