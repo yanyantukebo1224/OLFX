@@ -9,7 +9,7 @@ diff --git a/src/translation-layer-next/husk-tl-ld.h b/src/translation-layer-nex
 diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-next/husk-tl-ld.c
 --- a/src/translation-layer-next/husk-tl-ld.c
 +++ b/src/translation-layer-next/husk-tl-ld.c
-@@ -555,3 +555,10 @@
+@@ -559,3 +559,10 @@
      snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name);
      g_interpose[g_ninterpose++].fn = fn;
  }
