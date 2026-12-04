@@ -330,7 +330,8 @@ OLFX_FN(xrGetReferenceSpaceBoundsRect)(XrSession s, XrReferenceSpaceType t, XrEx
 { (void)s; (void)t; b->width = 0; b->height = 0; return XR_SPACE_BOUNDS_UNAVAILABLE; }
 OLFX_FN(xrCreateReferenceSpace)(XrSession s, const XrReferenceSpaceCreateInfo *ci, XrSpace *out)
 {
-	(void)s; XrReferenceSpaceType t = ci->referenceSpaceType;
+	if (s != (XrSession)&g_sess || !ci || !out || ci->type != XR_TYPE_REFERENCE_SPACE_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	XrReferenceSpaceType t = ci->referenceSpaceType;
 	if (t != XR_REFERENCE_SPACE_TYPE_VIEW && t != XR_REFERENCE_SPACE_TYPE_LOCAL && t != XR_REFERENCE_SPACE_TYPE_STAGE && (int)t != OLFX_RS_LOCAL_FLOOR) return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
 	olfx_space *sp = calloc(1, sizeof *sp); if (!sp) return XR_ERROR_OUT_OF_MEMORY;
 	sp->type = t; sp->offset = ci->poseInReferenceSpace; sp->magic = OLFX_SPACE_MAGIC; sp->session = s;
@@ -346,7 +347,7 @@ OLFX_FN(xrDestroySpace)(XrSpace handle)
 OLFX_FN(xrLocateSpace)(XrSpace space, XrSpace base, XrTime t, XrSpaceLocation *loc)
 {
 	(void)t;
-	if (!space || !base || !loc) return XR_ERROR_VALIDATION_FAILURE;
+	if (!space || !base || !loc || loc->type != XR_TYPE_SPACE_LOCATION) return XR_ERROR_VALIDATION_FAILURE;
 	olfx_space *a_space = (olfx_space *)space, *b_space = (olfx_space *)base;
 	if (a_space->magic != OLFX_SPACE_MAGIC || b_space->magic != OLFX_SPACE_MAGIC ||
 	    a_space->session != (XrSession)&g_sess || b_space->session != (XrSession)&g_sess) return XR_ERROR_HANDLE_INVALID;
