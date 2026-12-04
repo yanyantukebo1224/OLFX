@@ -1,5 +1,7 @@
 name: Android APK
 on:
+  push:
+    branches: [feat/ios-openxr-parity]
   workflow_dispatch:
 jobs:
   build:
