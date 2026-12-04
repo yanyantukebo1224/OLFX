@@ -40,7 +40,6 @@ diff --git a/src/translation-layer-next/husk-tl-ld.c b/src/translation-layer-nex
 +            return sym_value(lib->deps[i], s);
 +        }
      }
-@@
 diff --git a/src/translation-layer-next/husk-tl-bionic.c b/src/translation-layer-next/husk-tl-bionic.c
 --- a/src/translation-layer-next/husk-tl-bionic.c
 +++ b/src/translation-layer-next/husk-tl-bionic.c
