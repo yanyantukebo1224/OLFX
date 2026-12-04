@@ -221,7 +221,9 @@ OLFX_FN(xrGetActionStatePose)(XrSession s, const XrActionStateGetInfo *gi, XrAct
 }
 OLFX_FN(xrCreateActionSpace)(XrSession s, const XrActionSpaceCreateInfo *ci, XrSpace *out)
 {
-	(void)s; olfx_space *sp = calloc(1, sizeof *sp); sp->is_action = 1; sp->offset = ci->poseInActionSpace;
+	if (s != (XrSession)&g_sess || !ci || !out || ci->type != XR_TYPE_ACTION_SPACE_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
+	olfx_space *sp = calloc(1, sizeof *sp); if (!sp) return XR_ERROR_OUT_OF_MEMORY;
+	sp->is_action = 1; sp->offset = ci->poseInActionSpace; sp->magic = OLFX_SPACE_MAGIC; sp->session = s;
 	sp->hand = hand_of((action_t *)ci->action, ci->subactionPath, &sp->is_aim); *out = (XrSpace)sp; return XR_SUCCESS;
 }
 
