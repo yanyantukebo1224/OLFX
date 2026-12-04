@@ -25,6 +25,10 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static olfx_mat4 g_head = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,1.6f,0,1 } };
 static int g_head_valid;
 static olfx_hand g_hand[2];
+// A hand is only considered tracked while its producer keeps publishing fresh samples.
+// CLOCK_MONOTONIC is also the clock domain used by OpenXR XrTime in this runtime.
+static XrTime g_hand_sample_time[2];
+#define OLFX_HAND_STALE_NS 350000000LL
 static olfx_pad g_pad;
 
 // Launch state: waiting for a session, XR session created, stereo frame presented.
@@ -40,8 +44,9 @@ int olfx_loading_poses(float *head, float *hands)
 	pthread_mutex_lock(&g_mu);
 	memcpy(head, g_head.m, sizeof g_head.m);
 	if (g_head_valid) mask |= 4;
+	XrTime now = olfx_now();
 	for (int h = 0; h < 2; h++) {
-		if (!g_hand[h].active) continue;
+		if (!g_hand[h].active || g_hand_sample_time[h] <= 0 || now < g_hand_sample_time[h] || now - g_hand_sample_time[h] > OLFX_HAND_STALE_NS) continue;
 		mask |= 1 << h;
 		for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; j++)
 			memcpy(hands + (h * XR_HAND_JOINT_COUNT_EXT + j) * 3, g_hand[h].j[j], 3 * sizeof(float));
@@ -55,12 +60,26 @@ void olfx_xr_publish_hand(int hand, int active, const float *joints)
 {
 	if (hand < 0 || hand > 1) return;
 	pthread_mutex_lock(&g_mu);
-	g_hand[hand].active = active;
-	if (active) memcpy(g_hand[hand].j, joints, sizeof g_hand[hand].j);
+	g_hand[hand].active = active != 0;
+	if (active && joints) {
+		memcpy(g_hand[hand].j, joints, sizeof g_hand[hand].j);
+		g_hand_sample_time[hand] = olfx_now();
+	} else {
+		g_hand_sample_time[hand] = 0;
+	}
 	pthread_mutex_unlock(&g_mu);
 }
 void olfx_xr_publish_pad(const float *v32) { pthread_mutex_lock(&g_mu); memcpy(g_pad.v, v32, sizeof g_pad.v); pthread_mutex_unlock(&g_mu); }
-void olfx_get_hand(int hand, olfx_hand *out) { pthread_mutex_lock(&g_mu); *out = g_hand[hand]; pthread_mutex_unlock(&g_mu); }
+void olfx_get_hand(int hand, olfx_hand *out)
+{
+	if (!out) return;
+	if (hand < 0 || hand > 1) { memset(out, 0, sizeof *out); return; }
+	pthread_mutex_lock(&g_mu);
+	*out = g_hand[hand];
+	XrTime now = olfx_now(), sample = g_hand_sample_time[hand];
+	if (!sample || now < sample || now - sample > OLFX_HAND_STALE_NS) out->active = 0;
+	pthread_mutex_unlock(&g_mu);
+}
 void olfx_get_pad(olfx_pad *out) { pthread_mutex_lock(&g_mu); *out = g_pad; pthread_mutex_unlock(&g_mu); }
 static olfx_mat4 head_world(void) { pthread_mutex_lock(&g_mu); olfx_mat4 h = g_head; pthread_mutex_unlock(&g_mu); return h; }
 
@@ -104,7 +123,8 @@ olfx_mat4 olfx_pose_to_m(const XrPosef *p)
 // ---------- state ----------
 typedef struct { int dummy; } inst_t;
 typedef struct { int began; XrTime next_frame; } sess_t;
-typedef struct { int hand; } hand_t;
+typedef struct { int hand; XrSession session; uint32_t magic; } hand_t;
+#define OLFX_HAND_TRACKER_MAGIC 0x48414E44u
 static inst_t g_inst;
 static sess_t g_sess;
 static olfx_event g_events[32];
@@ -310,11 +330,37 @@ OLFX_FN(xrLocateViews)(XrSession s, const XrViewLocateInfo *li, XrViewState *vs,
 	return XR_SUCCESS;
 }
 OLFX_FN(xrCreateHandTrackerEXT)(XrSession s, const XrHandTrackerCreateInfoEXT *ci, XrHandTrackerEXT *out)
-{ (void)s; hand_t *h = calloc(1, sizeof *h); h->hand = ci->hand == XR_HAND_LEFT_EXT ? 0 : 1; *out = (XrHandTrackerEXT)h; return XR_SUCCESS; }
-OLFX_FN(xrDestroyHandTrackerEXT)(XrHandTrackerEXT h) { free(h); return XR_SUCCESS; }
+{
+	if (!s || s != (XrSession)&g_sess || !ci || !out || ci->type != XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT)
+		return XR_ERROR_VALIDATION_FAILURE;
+	if (ci->hand != XR_HAND_LEFT_EXT && ci->hand != XR_HAND_RIGHT_EXT)
+		return XR_ERROR_VALIDATION_FAILURE;
+	if (ci->handJointSet != XR_HAND_JOINT_SET_DEFAULT_EXT)
+		return XR_ERROR_FEATURE_UNSUPPORTED;
+	hand_t *h = calloc(1, sizeof *h);
+	if (!h) return XR_ERROR_OUT_OF_MEMORY;
+	h->hand = ci->hand == XR_HAND_LEFT_EXT ? 0 : 1;
+	h->session = s; h->magic = OLFX_HAND_TRACKER_MAGIC;
+	*out = (XrHandTrackerEXT)h;
+	return XR_SUCCESS;
+}
+OLFX_FN(xrDestroyHandTrackerEXT)(XrHandTrackerEXT ht)
+{
+	if (!ht) return XR_ERROR_HANDLE_INVALID;
+	hand_t *h = (hand_t *)ht;
+	if (h->magic != OLFX_HAND_TRACKER_MAGIC) return XR_ERROR_HANDLE_INVALID;
+	h->magic = 0; free(h); return XR_SUCCESS;
+}
 OLFX_FN(xrLocateHandJointsEXT)(XrHandTrackerEXT ht, const XrHandJointsLocateInfoEXT *li, XrHandJointLocationsEXT *out)
 {
-	hand_t *h = (hand_t *)ht; olfx_hand hs; olfx_get_hand(h->hand, &hs);
+	if (!ht || !li || !out || li->type != XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT || out->type != XR_TYPE_HAND_JOINT_LOCATIONS_EXT)
+		return XR_ERROR_VALIDATION_FAILURE;
+	hand_t *h = (hand_t *)ht;
+	if (h->magic != OLFX_HAND_TRACKER_MAGIC || h->session != (XrSession)&g_sess)
+		return XR_ERROR_HANDLE_INVALID;
+	if (!li->baseSpace || out->jointCount != XR_HAND_JOINT_COUNT_EXT || !out->jointLocations)
+		return XR_ERROR_VALIDATION_FAILURE;
+	olfx_hand hs; olfx_get_hand(h->hand, &hs);
 	out->isActive = hs.active ? XR_TRUE : XR_FALSE;
 	if (!hs.active) {
 		for (uint32_t i = 0; i < out->jointCount && i < XR_HAND_JOINT_COUNT_EXT; ++i) {
