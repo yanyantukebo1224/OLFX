@@ -180,13 +180,21 @@ olfx_mat4 olfx_space_world(const olfx_space *s, int *valid)
 		yaw.m[0] = -fz; yaw.m[2] = fx; yaw.m[8] = -fx; yaw.m[10] = -fz;
 		XrPosef p = { { pad.v[16 + 4 * s->hand], pad.v[17 + 4 * s->hand], pad.v[18 + 4 * s->hand], pad.v[19 + 4 * s->hand] }, { 0, 0, 0 } };
 		olfx_mat4 rot = olfx_m_mul(yaw, olfx_pose_to_m(&p));
+		if (s->is_aim) {
+			// Touch-style aim origin sits slightly forward of the grip centre.
+			olfx_mat4 aim_offset = olfx_m_identity(); aim_offset.m[14] = -0.05f;
+			rot = olfx_m_mul(rot, aim_offset);
+		}
 		float side = s->hand == 0 ? -0.22f : 0.22f;
 		rot.m[12] = head.m[12] + yaw.m[0] * side + yaw.m[8] * -0.35f;             // 22 cm to the side, 35 cm ahead
 		rot.m[13] = head.m[13] - 0.35f;                                          // and 35 cm below the eyes
 		rot.m[14] = head.m[14] + yaw.m[2] * side + yaw.m[10] * -0.35f;
 		return olfx_m_mul(rot, olfx_pose_to_m(&s->offset));
 	}
-	XrPosef p = { { h.j[0][3], h.j[0][4], h.j[0][5], h.j[0][6] }, { h.j[0][0], h.j[0][1], h.j[0][2] } };   // palm
+	// Grip uses the palm frame; aim uses the index fingertip frame so UI rays follow the pointing finger.
+	int joint = s->is_aim ? 10 : 0;
+	XrPosef p = { { h.j[joint][3], h.j[joint][4], h.j[joint][5], h.j[joint][6] },
+	              { h.j[joint][0], h.j[joint][1], h.j[joint][2] } };
 	return olfx_m_mul(olfx_pose_to_m(&p), olfx_pose_to_m(&s->offset));
 }
 
