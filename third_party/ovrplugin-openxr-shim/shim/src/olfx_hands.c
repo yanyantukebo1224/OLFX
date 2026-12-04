@@ -93,6 +93,7 @@ int xrr_hands_init(void) {
 }
 
 void xrr_hands_shutdown(void) {
+    s_trackers_ready = 0;
     for (int h = 0; h < 2; h++) {
         if (s_tracker[h] != XR_NULL_HANDLE && s_destroy_hand) {
             s_destroy_hand(s_tracker[h]);
