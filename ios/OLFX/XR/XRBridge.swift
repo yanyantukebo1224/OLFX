@@ -10,6 +10,7 @@ import simd
 @_silgen_name("olfx_xr_publish_head") func olfx_xr_publish_head(_ m16: UnsafePointer<Float>)
 @_silgen_name("olfx_xr_publish_pad") func olfx_xr_publish_pad(_ v32: UnsafePointer<Float>)
 @_silgen_name("olfx_xr_publish_hand") func olfx_xr_publish_hand(_ hand: Int32, _ active: Int32, _ joints: UnsafePointer<Float>)
+@_silgen_name("olfx_xr_publish_hand_at") func olfx_xr_publish_hand_at(_ hand: Int32, _ active: Int32, _ joints: UnsafePointer<Float>, _ sampleTimeNs: Int64)
 @_silgen_name("olfx_xr_set_metal_layer") func olfx_xr_set_metal_layer(_ layer: UnsafeMutableRawPointer?)
 @_silgen_name("olfx_vk_frame_visible") func olfx_vk_frame_visible() -> Int32
 @_silgen_name("olfx_xr_set_vulkan_lib") func olfx_xr_set_vulkan_lib(_ path: UnsafePointer<CChar>?)
@@ -165,7 +166,7 @@ enum XRBridge {
     }
 
     static func clearHand(_ idx: Int32) {
-        prev[idx] = nil; vel[idx] = nil
+        prev[idx] = nil; vel[idx] = nil; lastSampleTime[idx] = nil
         var z = [Float](repeating: 0, count: 26 * 8)
         z.withUnsafeMutableBufferPointer { olfx_xr_publish_hand(idx, 0, $0.baseAddress!) }
     }
@@ -207,6 +208,8 @@ enum XRBridge {
     private nonisolated(unsafe) static var lastWrist: [Int32: SIMD3<Float>] = [:]
     private nonisolated(unsafe) static var lastSeen: [Int32: Double] = [:]
     private nonisolated(unsafe) static var lastTime: [Int32: Double] = [:]
+    // Timestamp captured on ARSession's callback, before Vision runs asynchronously.
+    private nonisolated(unsafe) static var lastSampleTime: [Int32: TimeInterval] = [:]
     private nonisolated(unsafe) static var vel: [Int32: [SIMD3<Float>]] = [:]       // smoothed joint velocities, m/s
     private nonisolated(unsafe) static var radii: [Int32: [Float]] = [:]
     // Keep the projected direction of each bone across short occlusions.
@@ -368,7 +371,7 @@ enum XRBridge {
     /// Slots follow position, not Vision's handedness (which flips from frame to frame): two hands -> the one on the left of the picture is
     /// the left hand; one hand -> the slot whose hand was last near that spot, and Vision's guess only when nothing else decides.
     @discardableResult
-    static func publishAll(_ list: [VNHumanHandPoseObservation], cameraToWorld: simd_float4x4, K: simd_float3x3, size: CGSize, depthMap: CVPixelBuffer?) -> [(idx: Int32, m: HandMetrics, points: [VNHumanHandPoseObservation.JointName: CGPoint])] {
+    static func publishAll(_ list: [VNHumanHandPoseObservation], cameraToWorld: simd_float4x4, K: simd_float3x3, size: CGSize, depthMap: CVPixelBuffer?, sampleTime: TimeInterval) -> [(idx: Int32, m: HandMetrics, points: [VNHumanHandPoseObservation.JointName: CGPoint])] {
         let t = tuning
         let now = CACurrentMediaTime()
         let solved = list.compactMap { solve($0, cameraToWorld: cameraToWorld, K: K, size: size, depthMap: depthMap) }
@@ -425,8 +428,8 @@ enum XRBridge {
                 }
             } else { V = [SIMD3<Float>](repeating: .zero, count: P.count) }
             prev[idx] = P; vel[idx] = V; radii[idx] = s.R
-            lastWrist[idx] = P[1]; lastSeen[idx] = now; lastTime[idx] = now
-            publishHand(idx, P, V, radii: s.R, lead: leadSeconds)
+            lastWrist[idx] = P[1]; lastSeen[idx] = now; lastTime[idx] = now; lastSampleTime[idx] = sampleTime
+            publishHand(idx, P, V, radii: s.R, lead: leadSeconds, sampleTime: sampleTime)
             func d(_ i: Int, _ j: Int) -> Float { simd_length(P[i] - P[j]) }
             let pinch = max(0, min(1, 1 - (d(5, 10) - 0.014) / (0.02 + 0.05 * (1 - t.pinchSensitivity))))
             let fist = max(0, min(1, (0.095 - (d(15, 0) + d(20, 0) + d(25, 0)) / 3) / 0.04))
@@ -437,7 +440,7 @@ enum XRBridge {
 
     /// Sends a hand to the runtime, drawn `lead` seconds ahead along its own velocity (the camera frame is already that old when it arrives).
     /// A resting hand is not pushed (speed gate), so noise is not amplified; a fast one is not left behind.
-    private static func publishHand(_ idx: Int32, _ P: [SIMD3<Float>], _ V: [SIMD3<Float>], radii R: [Float], lead: Float) {
+    private static func publishHand(_ idx: Int32, _ P: [SIMD3<Float>], _ V: [SIMD3<Float>], radii R: [Float], lead: Float, sampleTime: TimeInterval) {
         let wristSpeed = simd_length(V[1])
         let gate = min(1, max(0, (wristSpeed - 0.05) / 0.15))
         var Pp = P
@@ -464,14 +467,15 @@ enum XRBridge {
         let Q = orient(Pp, right: idx == 1)
         var o = [Float](); o.reserveCapacity(26 * 8)
         for i in 0..<Pp.count { o += [Pp[i].x, Pp[i].y, Pp[i].z, Q[i].imag.x, Q[i].imag.y, Q[i].imag.z, Q[i].real, R[i]] }
-        o.withUnsafeBufferPointer { olfx_xr_publish_hand(idx, 1, $0.baseAddress!) }
+        let timestampNs = Int64(sampleTime * 1_000_000_000)
+        o.withUnsafeBufferPointer { olfx_xr_publish_hand_at(idx, 1, $0.baseAddress!, timestampNs) }
     }
 
     /// Brief occlusions keep the last pose; do not extrapolate noisy finger velocities.
     static func noteMissed(_ idx: Int32) {
         let dt = CACurrentMediaTime() - (lastSeen[idx] ?? 0)
         guard dt <= 0.15, let P = prev[idx], let R = radii[idx] else { clearHand(idx); return }
-        publishHand(idx, P, [SIMD3<Float>](repeating: .zero, count: P.count), radii: R, lead: 0)
+        publishHand(idx, P, [SIMD3<Float>](repeating: .zero, count: P.count), radii: R, lead: 0, sampleTime: lastSampleTime[idx] ?? CACurrentMediaTime())
     }
 
 }
