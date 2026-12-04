@@ -114,8 +114,7 @@ struct HandTrackingView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(T("handsSection")).font(.headline)
             Toggle(T("enableHands"), isOn: t.$handsOn)
-            Picker(T("engine"), selection: t.$engineRaw) { ForEach(HandEngine.allCases) { Text($0.rawValue).tag($0.rawValue) } }.pickerStyle(.segmented)
-            if t.engine == .mediaPipe { Text(T("mediapipeSoon")).font(.footnote).foregroundStyle(.secondary) }
+            HStack { Text(T("engine")); Spacer(); Text("Apple Vision · ARKit").foregroundStyle(.secondary) }.font(.subheadline)
             Picker(T("maxHands"), selection: t.$maxHands) { Text("1").tag(1); Text("2").tag(2) }.pickerStyle(.segmented)
             slider(T("handRate"), t.$handHz, 10...30, "%.0f Hz")
             slider(T("smoothing"), t.$smoothing, 0...0.9, "%.2f")
