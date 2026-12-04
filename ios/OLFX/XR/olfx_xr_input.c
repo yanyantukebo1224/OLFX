@@ -172,7 +172,14 @@ static int eval_path(const char *p, float *x, float *y)
 	static const struct { const char *n; int side; int idx; } btn[] = { { "x/", 0, 10 }, { "y/", 0, 11 }, { "a/", 1, 8 }, { "b/", 1, 9 }, { "menu/", 0, 12 }, { "system/", 1, 12 } };
 	for (unsigned k = 0; k < sizeof btn / sizeof btn[0]; k++)
 		if (!strncmp(rest, btn[k].n, strlen(btn[k].n))) { if (btn[k].side == side || !strncmp(btn[k].n, "menu", 4)) *x = pad.v[btn[k].idx]; return 1; }
-	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8)) return 1;
+	if (!strncmp(rest, "grip/pose", 9) || !strncmp(rest, "aim/pose", 8) ||
+	    !strncmp(rest, "pinch_ext/pose", 14) || !strncmp(rest, "poke_ext/pose", 13)) return 1;
+	if (!strncmp(rest, "pinch_ext/value", 15)) { *x = hand_pinch(&h); return 1; }
+	if (!strncmp(rest, "pinch_ext/ready_ext", 19)) { *x = h.active ? 1.0f : 0.0f; return 1; }
+	if (!strncmp(rest, "aim_activate_ext/value", 22)) { *x = hand_pinch(&h); return 1; }
+	if (!strncmp(rest, "aim_activate_ext/ready_ext", 26)) { *x = h.active ? 1.0f : 0.0f; return 1; }
+	if (!strncmp(rest, "grasp_ext/value", 15)) { *x = hand_fist(&h); return 1; }
+	if (!strncmp(rest, "grasp_ext/ready_ext", 19)) { *x = h.active ? 1.0f : 0.0f; return 1; }
 	if (!strncmp(rest, "thumbrest/touch", 15)) return 1;
 	return 0;        // Unknown paths must not make an action appear active.
 }
@@ -225,10 +232,16 @@ OLFX_FN(xrGetActionStateVector2f)(XrSession s, const XrActionStateGetInfo *gi, X
 	int side = action_side_index(gi->subactionPath); st->isActive = a->sync_active[side]; st->currentState.x = a->sync_value[side][0]; st->currentState.y = a->sync_value[side][1];
 	st->changedSinceLastSync = a->sync_changed[side]; st->lastChangeTime = a->sync_last_change[side]; return XR_SUCCESS;
 }
-static int hand_of(const action_t *a, XrPath sub, int *is_aim)
+static int hand_of(const action_t *a, XrPath sub, int *pose_kind)
 {
-	const char *s = sub ? olfx_path_str(sub) : ""; *is_aim = 0;
-	for (int b = 0; b < a->nbind; b++) if (strstr(a->binds[b], "/aim/pose") && (!*s || !strncmp(a->binds[b], s, strlen(s)))) *is_aim = 1;
+	const char *s = sub ? olfx_path_str(sub) : ""; *pose_kind = 0;
+	for (int b = 0; b < a->nbind; b++) {
+		const char *p = a->binds[b];
+		if (*s && strncmp(p, s, strlen(s))) continue;
+		if (strstr(p, "/aim/pose")) *pose_kind = 1;
+		else if (strstr(p, "/pinch_ext/pose")) *pose_kind = 2;
+		else if (strstr(p, "/poke_ext/pose")) *pose_kind = 3;
+	}
 	if (strstr(s, "left")) return 0; if (strstr(s, "right")) return 1;
 	for (int b = 0; b < a->nbind; b++) { if (strstr(a->binds[b], "/left/")) return 0; if (strstr(a->binds[b], "/right/")) return 1; }
 	return 1;
@@ -238,7 +251,7 @@ OLFX_FN(xrGetActionStatePose)(XrSession s, const XrActionStateGetInfo *gi, XrAct
 	if (s != (XrSession)&g_sess || !gi || !st || gi->type != XR_TYPE_ACTION_STATE_GET_INFO) return XR_ERROR_VALIDATION_FAILURE;
 	action_t *a = (action_t *)gi->action; if (!action_known(a)) return XR_ERROR_HANDLE_INVALID;
 	if (a->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
-	int aim; int hand = hand_of(a, gi->subactionPath, &aim);
+	int pose_kind; int hand = hand_of(a, gi->subactionPath, &pose_kind);
 	olfx_hand h; olfx_get_hand(hand, &h); olfx_pad pad; olfx_get_pad(&pad);
 	st->isActive = (h.active || pad.v[24 + hand] > 0.5f) ? XR_TRUE : XR_FALSE; return XR_SUCCESS;
 }
@@ -249,7 +262,7 @@ OLFX_FN(xrCreateActionSpace)(XrSession s, const XrActionSpaceCreateInfo *ci, XrS
 	if (a->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
 	olfx_space *sp = calloc(1, sizeof *sp); if (!sp) return XR_ERROR_OUT_OF_MEMORY;
 	sp->is_action = 1; sp->offset = ci->poseInActionSpace; sp->magic = OLFX_SPACE_MAGIC; sp->session = s;
-	sp->hand = hand_of(a, ci->subactionPath, &sp->is_aim); *out = (XrSpace)sp; return XR_SUCCESS;
+	sp->hand = hand_of(a, ci->subactionPath, &sp->pose_kind); *out = (XrSpace)sp; return XR_SUCCESS;
 }
 
 const olfx_entry olfx_input_table[] = {
