@@ -327,6 +327,8 @@ typedef struct {
 _Static_assert(sizeof(OlfxBoneCapsule) == 32, "OVR BoneCapsule ABI mismatch");
 _Static_assert(sizeof(OlfxLegacySkeleton) == 1484, "OVR Skeleton ABI mismatch");
 
+OVRP_EXPORT ovrpResult ovrp_GetSkeleton2(int type, void *out);
+
 /* OVRPlugin v1.44+ calls GetSkeleton for the legacy fixed-array ABI. The
  * newer GetSkeleton2 prefix is byte-compatible for Type/counts/Bones; legacy
  * clients append 19 fixed BoneCapsule slots after those 24 bones. */
